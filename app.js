@@ -43,6 +43,7 @@ const urls = new Map();
 function blobUrl(key, blob) { if (!blob) return ""; let u = urls.get(key); if (!u || u.blob !== blob) { if (u) URL.revokeObjectURL(u.url); u = { blob, url: URL.createObjectURL(blob) }; urls.set(key, u); } return u.url; }
 function nameOf(f) { return [f.vorname, f.nachname].filter(Boolean).join(" ") || f.firma || "Ohne Namen"; }
 function renderList() {
+  setTimeout(() => { try { backupHint(); } catch (e) {} }, 0);
   const q = ($("#q").value || "").toLowerCase().trim();
   const box = $("#cards"); box.textContent = "";
   const n = state.cards.length;
@@ -116,7 +117,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v4";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v5";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -494,9 +495,29 @@ $("#btnBackup").addEventListener("click", async () => {
   setStatus("#homeStatus", "Sicherung wird erstellt …");
   const out = [];
   for (const c of state.cards) out.push({ ...c, front: await toDataUrl(c.front), back: await toDataUrl(c.back), thumb: await toDataUrl(c.thumb) });
-  download(new Blob([JSON.stringify({ app: "kartenscan", version: 1, cards: out })], { type: "application/json" }), "Kartenscan_Sicherung_" + stamp() + ".json");
-  setStatus("#homeStatus", "Sicherung gespeichert (" + out.length + " Karten). Lege die Datei zum Beispiel in Google Drive ab.", "ok");
+  const name = "Kartenscan_Sicherung_" + stamp() + ".json";
+  const file = new File([JSON.stringify({ app: "kartenscan", version: 1, cards: out })], name, { type: "application/json" });
+  // Direkt an Google Drive (Teilen-Menü) übergeben, sonst herunterladen
+  let shared = false;
+  try {
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      await navigator.share({ files: [file], title: name });
+      shared = true;
+    }
+  } catch (e) { if (e && e.name === "AbortError") { setStatus("#homeStatus", "Sicherung abgebrochen."); return; } }
+  if (!shared) download(file, name);
+  try { localStorage.setItem("ks-lastBackup", String(Date.now())); localStorage.setItem("ks-lastBackupCount", String(out.length)); } catch (e) {}
+  setStatus("#homeStatus", shared ? "Sicherung übergeben (" + out.length + " Karten). Wähle im Menü «Drive», dann landet sie in Google Drive." : "Sicherung gespeichert (" + out.length + " Karten). Lege die Datei in Google Drive ab.", "ok");
+  backupHint();
 });
+function backupHint() {
+  let last = 0, cnt = 0; try { last = +localStorage.getItem("ks-lastBackup") || 0; cnt = +localStorage.getItem("ks-lastBackupCount") || 0; } catch (e) {}
+  const newCards = state.cards.length - cnt;
+  const el = $("#backupInfo"); if (!el) return;
+  if (!state.cards.length) { el.textContent = ""; el.className = "note"; return; }
+  el.textContent = last ? "Letzte Sicherung: " + fmtDate.format(new Date(last)) + (newCards > 0 ? " · " + newCards + " neue Karte" + (newCards === 1 ? "" : "n") + " seither" : " · aktuell") : "Noch keine Sicherung gemacht.";
+  el.className = "note" + (!last || newCards >= 5 ? " warnnote" : "");
+}
 $("#inRestore").addEventListener("change", async e => {
   const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
   try {
