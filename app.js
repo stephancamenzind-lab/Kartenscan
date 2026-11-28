@@ -70,13 +70,32 @@ function renderList() {
 $("#q").addEventListener("input", renderList);
 
 /* ================= Kamera ================= */
+let camTimer = null;
+async function getStream() {
+  const tries = [
+    { audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+    { audio: false, video: { facingMode: "environment" } },
+    { audio: false, video: true },
+  ];
+  let last;
+  for (const c of tries) {
+    try { return await navigator.mediaDevices.getUserMedia(c); }
+    catch (e) { last = e; if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) break; }
+  }
+  throw last;
+}
 async function startCamera() {
   $("#camError").hidden = true;
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return camFail("Dieser Browser gibt keinen Kamerazugriff. Nimm das Foto mit der Kamera-App auf.");
+  clearTimeout(camTimer);
+  // Kommt nach 12 Sekunden kein Bild, Alternativen anbieten
+  camTimer = setTimeout(() => { if (!$("#cam").hidden && !($("#video").videoWidth > 0)) camFail("Die Kamera startet nicht. Tipp: Oben im Menü (⋮) «In Chrome öffnen» wählen. Oder das Foto mit der Kamera-App aufnehmen."); }, 12000);
   try {
-    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 } } });
+    const s = await getStream();
+    if ($("#cam").hidden) { s.getTracks().forEach(t => t.stop()); return; }
     state.stream = s;
-    const v = $("#video"); v.srcObject = s; await v.play().catch(() => {});
+    const v = $("#video"); v.srcObject = s;
+    await v.play().catch(() => {});
     const track = s.getVideoTracks()[0];
     try {
       const caps = track.getCapabilities ? track.getCapabilities() : {};
@@ -84,13 +103,15 @@ async function startCamera() {
       if (caps.focusMode && caps.focusMode.includes("continuous")) track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
     } catch (e) { $("#camTorch").hidden = true; }
   } catch (e) {
-    camFail(e && e.name === "NotAllowedError"
-      ? "Die Kamera ist blockiert. Erlaube den Kamerazugriff in den Browser-Einstellungen (Schloss-Symbol neben der Adresse) oder nimm das Foto mit der Kamera-App auf."
-      : "Die Kamera liess sich nicht starten. Nimm das Foto mit der Kamera-App auf.");
+    clearTimeout(camTimer);
+    camFail(e && (e.name === "NotAllowedError" || e.name === "SecurityError")
+      ? "Die Kamera ist blockiert. Tippe oben auf das Symbol links neben der Adresse, dann Berechtigungen, und erlaube die Kamera. Oder nimm das Foto mit der Kamera-App auf."
+      : "Die Kamera liess sich nicht starten (" + ((e && e.name) || "Fehler") + "). Nimm das Foto mit der Kamera-App auf.");
   }
 }
 function camFail(msg) { $("#camErrorText").textContent = msg; $("#camError").hidden = false; }
 function stopCamera() {
+  clearTimeout(camTimer);
   if (state.stream) { state.stream.getTracks().forEach(t => t.stop()); state.stream = null; }
   $("#video").srcObject = null; state.torch = false; $("#camTorch").classList.remove("on");
 }
@@ -107,6 +128,7 @@ function closeCam() { stopCamera(); }
 
 $("#btnScan").addEventListener("click", () => { state.cur = newCard(); state.retake = false; openCam("front"); });
 $("#camClose").addEventListener("click", () => { closeCam(); if (state.cur && state.cur.front) { showEdit(); } else show("home"); });
+$("#camRetry").addEventListener("click", () => { stopCamera(); startCamera(); });
 $("#camErrClose").addEventListener("click", () => { closeCam(); if (state.cur && state.cur.front) showEdit(); else show("home"); });
 $("#camOrient").addEventListener("click", () => {
   state.portrait = !state.portrait; $("#frame").classList.toggle("portrait", state.portrait);
@@ -120,7 +142,11 @@ $("#camTorch").addEventListener("click", async () => {
 $("#camSkip").addEventListener("click", () => { closeCam(); showEdit(); runOcr(); });
 
 $("#shutter").addEventListener("click", async () => {
-  const v = $("#video"); if (!state.stream || !v.videoWidth) return;
+  const v = $("#video");
+  if (!state.stream || !v.videoWidth) {
+    if (!state.stream && $("#camError").hidden) camFail("Die Kamera ist noch nicht bereit. Hast du den Zugriff erlaubt? Sonst nimm das Foto mit der Kamera-App auf.");
+    return;
+  }
   const vw = v.videoWidth, vh = v.videoHeight, box = v.getBoundingClientRect(), fr = $("#frame").getBoundingClientRect();
   const scale = Math.max(box.width / vw, box.height / vh);
   const ox = (box.width - vw * scale) / 2, oy = (box.height - vh * scale) / 2;
