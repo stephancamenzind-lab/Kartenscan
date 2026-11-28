@@ -14,7 +14,17 @@
   const COUNTRY_WORDS = [[/\b(Schweiz|Switzerland|Suisse|Svizzera|Swiss)\b/i, "Schweiz"], [/\b(Deutschland|Germany|Allemagne|Germania)\b/i, "Deutschland"], [/\b(Österreich|Austria|Autriche)\b/i, "Österreich"], [/\b(Liechtenstein)\b/i, "Liechtenstein"], [/\b(Frankreich|France|Francia)\b/i, "Frankreich"], [/\b(Italien|Italy|Italie|Italia)\b/i, "Italien"]];
 
   function clean(s) {
-    return s.replace(/[|•·●▪■◆►»«“”„"]/g, " ").replace(/\s{2,}/g, " ").trim();
+    s = s.replace(/[|•·●▪■◆►»«“”„"\\_~^`{}\[\]<>¦©®™]/g, " ").replace(/\s{2,}/g, " ").trim();
+    // Logo- und Störzeichen am Anfang/Ende entfernen (z. B. "x \\ Cura Group", "= Muster AG")
+    let prev;
+    do {
+      prev = s;
+      s = s.replace(/^[^A-Za-zÀ-ÿ0-9+(@]+/, "")
+           .replace(/^(?:[A-Za-zÀ-ÿ]{1,2}|\d)\s+(?=[A-ZÀ-Ý0-9+(][A-Za-zÀ-ÿ]{2,})(?![A-Za-zÀ-ÿ]{1,2}\s*$)/, m => /^(Dr|St|Le|La|Il|De|Di|Da|Du|El|Al|AG|SA)\s+$/i.test(m) ? m : "")
+           .replace(/[^A-Za-zÀ-ÿ0-9).\/]+$/, "")
+           .trim();
+    } while (s !== prev);
+    return s;
   }
   function cap(w) { return w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w; }
 
@@ -152,6 +162,8 @@
       const core = words.filter(w => !/^(Dr\.?|Prof\.?|Dipl\.?|lic\.?|med\.?|phil\.?|iur\.?|rer\.?|nat\.?|Ing\.?|MBA|MSc|BSc|PhD)$/i.test(w));
       if (core.length < 2 || core.length > 4) return;
       if (!core.every(w => /^[A-ZÄÖÜÉÈÀÂÎÔÇ][A-Za-zÀ-ÿ'’\-]+\.?$/.test(w) || NAME_PARTICLE.test(w))) return;
+      if (!core.every(w => /[aeiouyäöüéèêàâîôûAEIOUYÄÖÜÉÈ]/.test(w))) return;
+      if (core.filter(w => w.replace(/[^A-Za-zÀ-ÿ]/g, "").length >= 3).length < 2) return;
       if (LEGAL.test(l) || STREET.test(l) || DEPT.test(l)) return;
       let score = 0;
       const lw = core.map(w => w.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""));

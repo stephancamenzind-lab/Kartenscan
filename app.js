@@ -116,7 +116,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v3";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v4";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -150,6 +150,7 @@ $("#camTorch").addEventListener("click", async () => {
 $("#camSkip").addEventListener("click", () => { closeCam(); showEdit(); runOcr(); });
 
 $("#shutter").addEventListener("click", async () => {
+  state.smallWarn = false;
   const v = $("#video");
   if (!state.stream || !v.videoWidth) {
     if (!state.stream && $("#camError").hidden) camFail("Die Kamera ist noch nicht bereit. Hast du den Zugriff erlaubt? Sonst nimm das Foto mit der Kamera-App auf.");
@@ -176,9 +177,73 @@ async function fromFile(input) {
   const f = input.files && input.files[0]; input.value = ""; if (!f) return;
   try {
     const bmp = await loadBitmap(f);
-    const c = scaleToCanvas(bmp, 2400);
+    const full = scaleToCanvas(bmp, 4000);
+    const box = findCard(full);
+    let c = full;
+    if (box) {
+      c = document.createElement("canvas"); c.width = box.w; c.height = box.h;
+      c.getContext("2d").drawImage(full, box.x, box.y, box.w, box.h, 0, 0, box.w, box.h);
+    }
+    state.smallWarn = Math.max(c.width, c.height) < 900 || (!box && cardTooSmallGuess);
+    if (Math.max(c.width, c.height) > 2400) c = scaleToCanvas(c, 2400);
     captured(await new Promise(r => c.toBlob(r, "image/jpeg", 0.9)));
   } catch (e) { camFail("Das Bild liess sich nicht öffnen (" + (f.type || "unbekanntes Format") + "). Versuche ein anderes Foto."); }
+}
+// Karte im Foto finden: Bereich, der sich deutlich vom Hintergrund (Bildrand) abhebt
+let cardTooSmallGuess = false;
+function findCard(src) {
+  cardTooSmallGuess = false;
+  const W = 240, H = Math.max(1, Math.round(src.height * W / src.width));
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d"); x.drawImage(src, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data, N = W * H;
+  // Hintergrundfarbe = Median der Randpixel
+  const bw = Math.max(2, Math.round(Math.min(W, H) * 0.06)), rs = [], gs = [], bs = [];
+  for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) {
+    if (xx >= bw && xx < W - bw && yy >= bw && yy < H - bw) continue;
+    const i = (yy * W + xx) * 4; rs.push(d[i]); gs.push(d[i + 1]); bs.push(d[i + 2]);
+  }
+  const med = a => { a.sort((p, q) => p - q); return a[a.length >> 1]; };
+  const mr = med(rs), mg = med(gs), mb = med(bs);
+  let dist = new Float32Array(N);
+  for (let i = 0; i < N; i++) { const j = i * 4; dist[i] = Math.abs(d[j] - mr) + Math.abs(d[j + 1] - mg) + Math.abs(d[j + 2] - mb); }
+  // 5x5 Weichzeichnen gegen Holz-/Stoffmuster
+  const blur = new Float32Array(N);
+  for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) {
+    let sum = 0, n = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const X = xx + dx, Y = yy + dy; if (X >= 0 && Y >= 0 && X < W && Y < H) { sum += dist[Y * W + X]; n++; } }
+    blur[yy * W + xx] = sum / n;
+  }
+  dist = blur;
+  // Otsu-Schwelle
+  const hist = new Uint32Array(256); let maxD = 1; for (let i = 0; i < N; i++) if (dist[i] > maxD) maxD = dist[i];
+  for (let i = 0; i < N; i++) hist[Math.min(255, (dist[i] / maxD * 255) | 0)]++;
+  let sumAll = 0; for (let i = 0; i < 256; i++) sumAll += i * hist[i];
+  let wB = 0, sumB = 0, best = 0, thr = 128;
+  for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = N - wB; if (!wF) break; sumB += t * hist[t]; const mB = sumB / wB, mF = (sumAll - sumB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; thr = t; } }
+  const cut = Math.max(thr / 255 * maxD, 40);
+  const mask = new Uint8Array(N); for (let i = 0; i < N; i++) mask[i] = dist[i] > cut ? 1 : 0;
+  // grösste zusammenhängende Fläche
+  const seen = new Uint8Array(N), q = new Int32Array(N); let bestC = null;
+  for (let s0 = 0; s0 < N; s0++) {
+    if (!mask[s0] || seen[s0]) continue;
+    let h = 0, t = 0; q[t++] = s0; seen[s0] = 1; let cnt = 0, x0 = W, y0 = H, x1 = 0, y1 = 0;
+    while (h < t) {
+      const p = q[h++], px = p % W, py = (p / W) | 0; cnt++;
+      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+      const nb = [p - 1, p + 1, p - W, p + W];
+      for (let k = 0; k < 4; k++) { const n2 = nb[k]; if (n2 < 0 || n2 >= N || seen[n2] || !mask[n2]) continue; if ((k === 0 && px === 0) || (k === 1 && px === W - 1)) continue; seen[n2] = 1; q[t++] = n2; }
+    }
+    if (!bestC || cnt > bestC.cnt) bestC = { cnt, x0, y0, x1, y1 };
+  }
+  if (!bestC) return null;
+  const bwid = bestC.x1 - bestC.x0 + 1, bhei = bestC.y1 - bestC.y0 + 1, area = bwid * bhei;
+  const fill = bestC.cnt / area, ratio = Math.max(bwid, bhei) / Math.min(bwid, bhei), share = area / N;
+  if (share > 0.8 || share < 0.004 || fill < 0.5 || ratio < 1.2 || ratio > 2.3) return null;
+  const k = src.width / W, m = 0.04;
+  let bx = (bestC.x0 - bwid * m) * k, by = (bestC.y0 - bhei * m) * k, bW = bwid * (1 + 2 * m) * k, bH = bhei * (1 + 2 * m) * k;
+  bx = Math.max(0, bx); by = Math.max(0, by); bW = Math.min(src.width - bx, bW); bH = Math.min(src.height - by, bH);
+  return { x: Math.round(bx), y: Math.round(by), w: Math.round(bW), h: Math.round(bH) };
 }
 $("#inGallery").addEventListener("change", e => fromFile(e.target));
 $("#inCamFallback").addEventListener("change", e => fromFile(e.target));
@@ -209,7 +274,7 @@ function rotateCanvas(src, deg) {
 // Für die Texterkennung: Graustufen, Kontrast strecken, Grösse ~2000px
 async function prepForOcr(blob) {
   const bmp = await loadBitmap(blob);
-  const target = 2000, s = Math.min(2.5, target / Math.max(bmp.width, bmp.height));
+  const target = 1600, s = Math.min(2, target / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, 0, 0, c.width, c.height);
   const img = x.getImageData(0, 0, c.width, c.height), d = img.data, hist = new Uint32Array(256);
@@ -230,9 +295,26 @@ async function makeThumb(blob) {
 /* ================= Texterkennung ================= */
 let workerP = null;
 const base = new URL(".", location.href).href;
+const ALL_LANGS = ["deu", "fra", "ita", "eng"];
+function getLangs() {
+  try { const v = JSON.parse(localStorage.getItem("ks-langs") || "null"); if (Array.isArray(v) && v.length) return v.filter(l => ALL_LANGS.includes(l)); } catch (e) {}
+  return ["deu", "eng"];
+}
+function renderLangs() {
+  const cur = getLangs();
+  document.querySelectorAll("#langs input").forEach(i => i.checked = cur.includes(i.value));
+}
+document.querySelectorAll("#langs input").forEach(i => i.addEventListener("change", async () => {
+  let sel = [...document.querySelectorAll("#langs input:checked")].map(x => x.value);
+  if (!sel.length) { i.checked = true; sel = [i.value]; }
+  try { localStorage.setItem("ks-langs", JSON.stringify(sel)); } catch (e) {}
+  if (workerP) { const w = await workerP.catch(() => null); if (w) w.terminate().catch(() => {}); workerP = null; }
+  setTimeout(() => ocrWorker().catch(() => {}), 300);
+}));
+renderLangs();
 function ocrWorker() {
   if (workerP) return workerP;
-  workerP = Tesseract.createWorker(["deu", "fra", "ita", "eng"], 1, {
+  workerP = Tesseract.createWorker(getLangs(), 1, {
     workerPath: base + "vendor/tesseract/worker.min.js",
     corePath: base + "vendor/tesseract/",
     langPath: base + "vendor/lang",
@@ -254,8 +336,8 @@ async function recognize(blob) {
   const w = await ocrWorker();
   const c = await prepForOcr(blob);
   let r = await w.recognize(c);
-  // Schräg/kopfüber? Bei sehr wenig Vertrauen um 180° gedreht nochmals versuchen
-  if ((r.data.confidence || 0) < 45) {
+  // Kopfüber? Nur bei fast keinem erkannten Text gedreht nochmals versuchen
+  if ((r.data.confidence || 0) < 25 && (r.data.text || "").replace(/\W/g, "").length < 15) {
     const r2 = await w.recognize(rotateCanvas(c, 180));
     if ((r2.data.confidence || 0) > (r.data.confidence || 0) + 10) r = r2;
   }
@@ -277,7 +359,8 @@ async function runOcr() {
     setForm(merged);
     $("#ocrBar").style.width = "100%";
     const n = FIELDS.filter(k => k !== "notiz" && found[k]).length;
-    setStatus("#ocrStatus", n ? n + " Felder erkannt. Bitte kurz prüfen und speichern." : "Kaum Text erkannt. Bitte mit mehr Licht nochmals scannen oder Felder von Hand ausfüllen.", n ? "ok" : "warn");
+    const small = state.smallWarn ? " Die Karte war sehr klein im Bild. Für ein gutes Ergebnis näher ran, sodass die Karte das Bild fast füllt." : "";
+    setStatus("#ocrStatus", (n ? n + " Felder erkannt. Bitte kurz prüfen und speichern." : "Kaum Text erkannt. Bitte mit mehr Licht nochmals scannen oder Felder von Hand ausfüllen.") + small, small ? "warn" : n ? "ok" : "warn");
   } catch (e) {
     console.error(e);
     setStatus("#ocrStatus", "Die Texterkennung hat nicht geklappt. Prüfe die Internetverbindung (beim ersten Mal nötig) und versuche es nochmals.", "err");
@@ -434,4 +517,5 @@ window.addEventListener("pagehide", stopCamera);
 document.addEventListener("visibilitychange", () => { if (document.hidden && !$("#cam").hidden) stopCamera(); else if (!document.hidden && !$("#cam").hidden && !state.stream) startCamera(); });
 
 loadCards();
+(window.requestIdleCallback || (f => setTimeout(f, 1500)))(() => ocrWorker().catch(() => {}));
 })();
