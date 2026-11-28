@@ -1,5 +1,5 @@
 /* Kartenscan Service Worker: App offline verfügbar machen */
-const VERSION = "ks-v2";
+const VERSION = "ks-v3";
 const SHELL = ["./", "index.html", "style.css", "app.js", "parse.js", "manifest.webmanifest", "icons/icon.svg", "icons/icon-192.png",
   "vendor/tesseract/tesseract.min.js", "vendor/tesseract/worker.min.js"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(VERSION).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });

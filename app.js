@@ -104,12 +104,20 @@ async function startCamera() {
     } catch (e) { $("#camTorch").hidden = true; }
   } catch (e) {
     clearTimeout(camTimer);
+    lastCamErr = ((e && e.name) || "Fehler") + (e && e.message ? ": " + e.message : "");
     camFail(e && (e.name === "NotAllowedError" || e.name === "SecurityError")
       ? "Die Kamera ist blockiert. Tippe oben auf das Symbol links neben der Adresse, dann Berechtigungen, und erlaube die Kamera. Oder nimm das Foto mit der Kamera-App auf."
       : "Die Kamera liess sich nicht starten (" + ((e && e.name) || "Fehler") + "). Nimm das Foto mit der Kamera-App auf.");
   }
 }
-function camFail(msg) { $("#camErrorText").textContent = msg; $("#camError").hidden = false; }
+let lastCamErr = "";
+async function camFail(msg) {
+  $("#camErrorText").textContent = msg; $("#camError").hidden = false;
+  let perm = "?";
+  try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
+  const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v3";
+}
 function stopCamera() {
   clearTimeout(camTimer);
   if (state.stream) { state.stream.getTracks().forEach(t => t.stop()); state.stream = null; }

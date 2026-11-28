@@ -99,3 +99,5 @@ button:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-
 .raw summary{color:var(--muted);font-size:.88rem;cursor:pointer}
 .raw pre{font-family:var(--mono);font-size:.75rem;background:var(--sunk);padding:10px;border-radius:8px;white-space:pre-wrap;max-height:240px;overflow:auto}
 .confirm{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:.92rem}
+
+.diag{font-family:var(--mono);font-size:.72rem!important;opacity:.7;word-break:break-word}
