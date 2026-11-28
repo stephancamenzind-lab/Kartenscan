@@ -117,7 +117,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v5";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v6";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -392,6 +392,7 @@ $("#editBack").addEventListener("click", () => { show("home"); });
 $("#form").addEventListener("submit", e => e.preventDefault());
 
 $("#btnSave").addEventListener("click", async () => {
+  if (window.KSDrive) KSDrive.ensureToken(); // Anmeldung braucht einen Klick, darum hier
   const c = state.cur; const f = getForm();
   if (!FIELDS.some(k => f[k]) && !c.front) { setStatus("#editStatus", "Noch nichts zu speichern.", "warn"); return; }
   const now = Date.now();
@@ -399,6 +400,7 @@ $("#btnSave").addEventListener("click", async () => {
     const thumb = c.dirty || !c.thumb ? (c.front ? await makeThumb(c.front) : c.back ? await makeThumb(c.back) : null) : c.thumb;
     const rec = { id: c.id, f, front: c.front || null, back: c.back || null, thumb, raw: c.raw || "", created: c.created || now, updated: now };
     await dbPut(rec);
+    if (window.KSDrive) KSDrive.changed();
     Object.assign(c, rec, { isNew: false, dirty: false });
     await loadCards();
     setStatus("#homeStatus", "«" + nameOf(f) + "» gespeichert.", "ok");
@@ -408,7 +410,8 @@ $("#btnSave").addEventListener("click", async () => {
 $("#btnDel").addEventListener("click", () => { $("#delConfirm").hidden = false; $("#btnDel").hidden = true; });
 $("#btnDelNo").addEventListener("click", () => { $("#delConfirm").hidden = true; $("#btnDel").hidden = false; });
 $("#btnDelYes").addEventListener("click", async () => {
-  try { await dbDel(state.cur.id); await loadCards(); setStatus("#homeStatus", "Karte gelöscht.", "ok"); show("home"); }
+  if (window.KSDrive) KSDrive.ensureToken();
+  try { await dbDel(state.cur.id); await loadCards(); if (window.KSDrive) KSDrive.changed(); setStatus("#homeStatus", "Karte gelöscht.", "ok"); show("home"); }
   catch (e) { setStatus("#editStatus", "Löschen hat nicht geklappt.", "err"); }
 });
 
@@ -491,6 +494,18 @@ $("#btnXlsx").addEventListener("click", async () => {
 /* ================= Sicherung ================= */
 const toDataUrl = b => b ? new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); }) : Promise.resolve(null);
 const fromDataUrl = async d => d ? (await fetch(d)).blob() : null;
+async function buildBackup() {
+  const out = [];
+  for (const c of state.cards) out.push({ ...c, front: await toDataUrl(c.front), back: await toDataUrl(c.back), thumb: await toDataUrl(c.thumb) });
+  return { app: "kartenscan", version: 1, saved: Date.now(), cards: out };
+}
+async function restoreBackup(j) {
+  if (!j || j.app !== "kartenscan" || !Array.isArray(j.cards)) throw new Error("format");
+  const have = new Map(state.cards.map(c => [c.id, c.updated || 0])); let n = 0;
+  for (const c of j.cards) { if (!c.id || (have.get(c.id) || 0) > (c.updated || 0)) continue; await dbPut({ ...c, front: await fromDataUrl(c.front), back: await fromDataUrl(c.back), thumb: await fromDataUrl(c.thumb) }); n++; }
+  await loadCards(); return n;
+}
+window.KS = { buildBackup, restoreBackup, setStatus, fmtDate, count: () => state.cards.length };
 $("#btnBackup").addEventListener("click", async () => {
   setStatus("#homeStatus", "Sicherung wird erstellt …");
   const out = [];

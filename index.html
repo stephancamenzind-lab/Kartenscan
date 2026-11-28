@@ -37,6 +37,18 @@
       <button id="btnXlsx">Alle als Excel</button>
       <button id="btnVcfAll">Alle als vCard</button>
     </div>
+    <h2>Google Drive</h2>
+    <div class="drive" id="driveBox">
+      <p class="note" id="driveInfo">Automatische Sicherung nach jedem Speichern in deinen Google Drive (Ordner «Kartenscan»).</p>
+      <div class="f" id="driveSetup"><label for="driveClient">Google Client-ID</label><input id="driveClient" placeholder="123…apps.googleusercontent.com" autocapitalize="off" autocomplete="off" spellcheck="false"></div>
+      <div class="row">
+        <button class="primary" id="driveConnect">Mit Google verbinden</button>
+        <button id="driveNow" hidden>Jetzt sichern</button>
+        <button id="driveRestore" hidden>Aus Drive laden</button>
+        <button class="ghost" id="driveOff" hidden>Trennen</button>
+      </div>
+      <div class="status" id="driveStatus" role="status"></div>
+    </div>
     <h2>Sprachen der Karten</h2>
     <p class="note">Weniger Sprachen = schnellere Erkennung. Englisch hilft bei Telefon, E-Mail und Web.</p>
     <div class="row langs" id="langs">
@@ -139,6 +151,8 @@
 
 <script src="vendor/tesseract/tesseract.min.js"></script>
 <script src="parse.js"></script>
+<script src="config.js"></script>
 <script src="app.js"></script>
+<script src="drive.js"></script>
 </body>
 </html>
