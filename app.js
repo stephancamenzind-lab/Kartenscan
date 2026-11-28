@@ -1,0 +1,403 @@
+/* Kartenscan – App-Logik: Kamera, Texterkennung, Kartei (IndexedDB), Export */
+(() => {
+"use strict";
+const $ = s => document.querySelector(s);
+const FIELDS = ["vorname","nachname","firma","funktion","abteilung","mobil","telefon","email","web","strasse","plz","ort","land","fax","notiz"];
+const state = { cards: [], cur: null, step: "front", stream: null, portrait: false, torch: false };
+const fmtDate = new Intl.DateTimeFormat("de-CH", { day: "2-digit", month: "2-digit", year: "numeric" });
+
+function setStatus(sel, msg, kind) { const el = $(sel); el.className = "status" + (kind ? " " + kind : ""); el.textContent = msg || ""; }
+function show(id) { for (const s of ["home", "cam", "edit"]) $("#" + s).hidden = s !== id; if (id !== "cam") window.scrollTo(0, 0); }
+
+/* ================= Speicher (IndexedDB) ================= */
+let dbp = null;
+function idb() {
+  if (dbp) return dbp;
+  dbp = new Promise((res, rej) => {
+    const r = indexedDB.open("kartenscan", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("cards", { keyPath: "id" });
+    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+  });
+  return dbp;
+}
+async function tx(mode, fn) {
+  const db = await idb();
+  return new Promise((res, rej) => {
+    const t = db.transaction("cards", mode), st = t.objectStore("cards"); let out;
+    const r = fn(st); if (r) r.onsuccess = () => { out = r.result; };
+    t.oncomplete = () => res(out); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error);
+  });
+}
+const dbAll = () => tx("readonly", st => st.getAll());
+const dbPut = card => tx("readwrite", st => st.put(card));
+const dbDel = id => tx("readwrite", st => st.delete(id));
+async function loadCards() {
+  try { state.cards = (await dbAll()).sort((a, b) => (b.updated || 0) - (a.updated || 0)); }
+  catch (e) { state.cards = []; setStatus("#homeStatus", "Der Speicher ist nicht verfügbar (privates Fenster?). Karten werden nicht gespeichert.", "err"); }
+  renderList();
+}
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+
+/* ================= Kartei ================= */
+const urls = new Map();
+function blobUrl(key, blob) { if (!blob) return ""; let u = urls.get(key); if (!u || u.blob !== blob) { if (u) URL.revokeObjectURL(u.url); u = { blob, url: URL.createObjectURL(blob) }; urls.set(key, u); } return u.url; }
+function nameOf(f) { return [f.vorname, f.nachname].filter(Boolean).join(" ") || f.firma || "Ohne Namen"; }
+function renderList() {
+  const q = ($("#q").value || "").toLowerCase().trim();
+  const box = $("#cards"); box.textContent = "";
+  const n = state.cards.length;
+  $("#countBadge").textContent = n + (n === 1 ? " Karte" : " Karten");
+  $("#btnXlsx").disabled = $("#btnVcfAll").disabled = $("#btnBackup").disabled = !n;
+  const list = state.cards.filter(c => !q || Object.values(c.f || {}).join(" ").toLowerCase().includes(q));
+  if (!list.length) {
+    const e = document.createElement("div"); e.className = "empty";
+    e.textContent = n ? "Keine Karte passt zur Suche." : "Noch keine Karten. Tippe auf «Karte scannen» und halte die Visitenkarte in den Rahmen.";
+    box.appendChild(e); return;
+  }
+  for (const c of list) {
+    const f = c.f || {};
+    const b = document.createElement("button"); b.className = "card"; b.type = "button";
+    const th = document.createElement(c.thumb ? "img" : "div"); th.className = "th"; if (c.thumb) { th.src = blobUrl("t" + c.id, c.thumb); th.alt = ""; }
+    const m = document.createElement("div"); m.className = "meta";
+    const nm = document.createElement("div"); nm.className = "nm"; nm.textContent = nameOf(f);
+    const co = document.createElement("div"); co.className = "co"; co.textContent = [f.funktion, f.firma].filter(Boolean).join(" · ") || f.email || "";
+    const dt = document.createElement("div"); dt.className = "dt"; dt.textContent = fmtDate.format(new Date(c.created || Date.now()));
+    m.append(nm, co, dt);
+    const bd = document.createElement("span"); bd.className = "badge"; bd.textContent = c.back ? "2 Seiten" : "1 Seite";
+    b.append(th, m, bd); b.addEventListener("click", () => openCard(c)); box.appendChild(b);
+  }
+}
+$("#q").addEventListener("input", renderList);
+
+/* ================= Kamera ================= */
+async function startCamera() {
+  $("#camError").hidden = true;
+  if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return camFail("Dieser Browser gibt keinen Kamerazugriff. Nimm das Foto mit der Kamera-App auf.");
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 2560 }, height: { ideal: 1440 } } });
+    state.stream = s;
+    const v = $("#video"); v.srcObject = s; await v.play().catch(() => {});
+    const track = s.getVideoTracks()[0];
+    try {
+      const caps = track.getCapabilities ? track.getCapabilities() : {};
+      $("#camTorch").hidden = !caps.torch;
+      if (caps.focusMode && caps.focusMode.includes("continuous")) track.applyConstraints({ advanced: [{ focusMode: "continuous" }] }).catch(() => {});
+    } catch (e) { $("#camTorch").hidden = true; }
+  } catch (e) {
+    camFail(e && e.name === "NotAllowedError"
+      ? "Die Kamera ist blockiert. Erlaube den Kamerazugriff in den Browser-Einstellungen (Schloss-Symbol neben der Adresse) oder nimm das Foto mit der Kamera-App auf."
+      : "Die Kamera liess sich nicht starten. Nimm das Foto mit der Kamera-App auf.");
+  }
+}
+function camFail(msg) { $("#camErrorText").textContent = msg; $("#camError").hidden = false; }
+function stopCamera() {
+  if (state.stream) { state.stream.getTracks().forEach(t => t.stop()); state.stream = null; }
+  $("#video").srcObject = null; state.torch = false; $("#camTorch").classList.remove("on");
+}
+function openCam(step) {
+  state.step = step;
+  $("#camLabel").textContent = step === "front" ? "Vorderseite" : "Rückseite";
+  $("#camHint").textContent = step === "front" ? "Vorderseite in den Rahmen legen" : "Karte umdrehen: Rückseite in den Rahmen";
+  $("#camSkip").hidden = step !== "back";
+  show("cam");
+  if (!state.stream) startCamera();
+  ocrWorker().catch(() => {}); // Texterkennung schon mal laden
+}
+function closeCam() { stopCamera(); }
+
+$("#btnScan").addEventListener("click", () => { state.cur = newCard(); state.retake = false; openCam("front"); });
+$("#camClose").addEventListener("click", () => { closeCam(); if (state.cur && state.cur.front) { showEdit(); } else show("home"); });
+$("#camErrClose").addEventListener("click", () => { closeCam(); if (state.cur && state.cur.front) showEdit(); else show("home"); });
+$("#camOrient").addEventListener("click", () => {
+  state.portrait = !state.portrait; $("#frame").classList.toggle("portrait", state.portrait);
+  $("#camOrient").textContent = state.portrait ? "Querformat" : "Hochformat";
+});
+$("#camTorch").addEventListener("click", async () => {
+  const t = state.stream && state.stream.getVideoTracks()[0]; if (!t) return;
+  state.torch = !state.torch;
+  try { await t.applyConstraints({ advanced: [{ torch: state.torch }] }); $("#camTorch").classList.toggle("on", state.torch); } catch (e) { state.torch = false; }
+});
+$("#camSkip").addEventListener("click", () => { closeCam(); showEdit(); runOcr(); });
+
+$("#shutter").addEventListener("click", async () => {
+  const v = $("#video"); if (!state.stream || !v.videoWidth) return;
+  const vw = v.videoWidth, vh = v.videoHeight, box = v.getBoundingClientRect(), fr = $("#frame").getBoundingClientRect();
+  const scale = Math.max(box.width / vw, box.height / vh);
+  const ox = (box.width - vw * scale) / 2, oy = (box.height - vh * scale) / 2;
+  const pad = 0.04;
+  let sx = (fr.left - box.left - ox) / scale, sy = (fr.top - box.top - oy) / scale, sw = fr.width / scale, sh = fr.height / scale;
+  sx -= sw * pad; sy -= sh * pad; sw *= 1 + 2 * pad; sh *= 1 + 2 * pad;
+  sx = Math.max(0, sx); sy = Math.max(0, sy); sw = Math.min(vw - sx, sw); sh = Math.min(vh - sy, sh);
+  const c = $("#grab"); c.width = Math.round(sw); c.height = Math.round(sh);
+  c.getContext("2d").drawImage(v, sx, sy, sw, sh, 0, 0, c.width, c.height);
+  $("#cam").classList.remove("flash"); void $("#cam").offsetWidth; $("#cam").classList.add("flash");
+  if (navigator.vibrate) navigator.vibrate(30);
+  let out = c;
+  if (state.portrait) out = rotateCanvas(c, -90);
+  const blob = await new Promise(r => out.toBlob(r, "image/jpeg", 0.9));
+  captured(blob);
+});
+
+async function fromFile(input) {
+  const f = input.files && input.files[0]; input.value = ""; if (!f) return;
+  try {
+    const bmp = await loadBitmap(f);
+    const c = scaleToCanvas(bmp, 2400);
+    captured(await new Promise(r => c.toBlob(r, "image/jpeg", 0.9)));
+  } catch (e) { camFail("Das Bild liess sich nicht öffnen (" + (f.type || "unbekanntes Format") + "). Versuche ein anderes Foto."); }
+}
+$("#inGallery").addEventListener("change", e => fromFile(e.target));
+$("#inCamFallback").addEventListener("change", e => fromFile(e.target));
+
+function captured(blob) {
+  const card = state.cur; card[state.step] = blob; card.dirty = true;
+  if (state.retake) { closeCam(); state.retake = false; showEdit(); runOcr(); return; }
+  if (state.step === "front") { openCam("back"); }
+  else { closeCam(); showEdit(); runOcr(); }
+}
+
+/* ================= Bilder ================= */
+async function loadBitmap(src) {
+  if (window.createImageBitmap) { try { return await createImageBitmap(src, { imageOrientation: "from-image" }); } catch (e) {} }
+  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(src); });
+}
+function scaleToCanvas(bmp, maxDim) {
+  const s = Math.min(1, maxDim / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height); return c;
+}
+function rotateCanvas(src, deg) {
+  const c = document.createElement("canvas"); const swap = deg % 180 !== 0;
+  c.width = swap ? src.height : src.width; c.height = swap ? src.width : src.height;
+  const x = c.getContext("2d"); x.translate(c.width / 2, c.height / 2); x.rotate(deg * Math.PI / 180); x.drawImage(src, -src.width / 2, -src.height / 2);
+  return c;
+}
+// Für die Texterkennung: Graustufen, Kontrast strecken, Grösse ~2000px
+async function prepForOcr(blob) {
+  const bmp = await loadBitmap(blob);
+  const target = 2000, s = Math.min(2.5, target / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, 0, 0, c.width, c.height);
+  const img = x.getImageData(0, 0, c.width, c.height), d = img.data, hist = new Uint32Array(256);
+  for (let i = 0; i < d.length; i += 4) { const g = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0; d[i] = g; hist[g]++; }
+  const n = d.length / 4; let lo = 0, hi = 255, acc = 0;
+  for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc > n * 0.01) { lo = i; break; } }
+  acc = 0; for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc > n * 0.01) { hi = i; break; } }
+  const k = 255 / Math.max(1, hi - lo);
+  for (let i = 0; i < d.length; i += 4) { const g = Math.max(0, Math.min(255, (d[i] - lo) * k)); d[i] = d[i + 1] = d[i + 2] = g; }
+  x.putImageData(img, 0, 0);
+  return c;
+}
+async function makeThumb(blob) {
+  const c = scaleToCanvas(await loadBitmap(blob), 360);
+  return new Promise(r => c.toBlob(r, "image/jpeg", 0.75));
+}
+
+/* ================= Texterkennung ================= */
+let workerP = null;
+const base = new URL(".", location.href).href;
+function ocrWorker() {
+  if (workerP) return workerP;
+  workerP = Tesseract.createWorker(["deu", "fra", "ita", "eng"], 1, {
+    workerPath: base + "vendor/tesseract/worker.min.js",
+    corePath: base + "vendor/tesseract/",
+    langPath: base + "vendor/lang",
+    gzip: true,
+    logger: m => onOcrLog(m),
+  }).then(async w => { await w.setParameters({ preserve_interword_spaces: "1", user_defined_dpi: "300" }); return w; });
+  workerP.catch(() => { workerP = null; });
+  return workerP;
+}
+let ocrPhase = { base: 0, span: 1 };
+function onOcrLog(m) {
+  if ($("#ocrBox").hidden) return;
+  let p = 0;
+  if (m.status === "recognizing text") p = ocrPhase.base + ocrPhase.span * (m.progress || 0);
+  else if (/loading|initializ/.test(m.status || "")) { p = 0.05 + 0.15 * (m.progress || 0); $("#ocrStatus").textContent = "Texterkennung wird geladen (nur beim ersten Mal etwas länger) …"; }
+  if (p) $("#ocrBar").style.width = Math.round(p * 100) + "%";
+}
+async function recognize(blob) {
+  const w = await ocrWorker();
+  const c = await prepForOcr(blob);
+  let r = await w.recognize(c);
+  // Schräg/kopfüber? Bei sehr wenig Vertrauen um 180° gedreht nochmals versuchen
+  if ((r.data.confidence || 0) < 45) {
+    const r2 = await w.recognize(rotateCanvas(c, 180));
+    if ((r2.data.confidence || 0) > (r.data.confidence || 0) + 10) r = r2;
+  }
+  return r.data.text || "";
+}
+async function runOcr() {
+  const card = state.cur; if (!card || (!card.front && !card.back)) return;
+  const token = card.ocrToken = Math.random();
+  $("#ocrBox").hidden = false; $("#ocrBar").style.width = "3%"; setStatus("#ocrStatus", "Texterkennung läuft …");
+  try {
+    let tf = "", tb = "";
+    if (card.front) { ocrPhase = { base: 0.2, span: card.back ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Vorderseite …"; tf = await recognize(card.front); }
+    if (card.back) { ocrPhase = { base: card.front ? 0.6 : 0.2, span: card.front ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Rückseite …"; tb = await recognize(card.back); }
+    if (card.ocrToken !== token) return;
+    card.raw = (tf ? "— Vorderseite —\n" + tf.trim() : "") + (tb ? "\n\n— Rückseite —\n" + tb.trim() : "");
+    $("#rawText").textContent = card.raw;
+    const found = KSParse.parse(tf, tb), curF = getForm();
+    const merged = {}; FIELDS.forEach(k => merged[k] = curF[k] || found[k] || "");
+    setForm(merged);
+    $("#ocrBar").style.width = "100%";
+    const n = FIELDS.filter(k => k !== "notiz" && found[k]).length;
+    setStatus("#ocrStatus", n ? n + " Felder erkannt. Bitte kurz prüfen und speichern." : "Kaum Text erkannt. Bitte mit mehr Licht nochmals scannen oder Felder von Hand ausfüllen.", n ? "ok" : "warn");
+  } catch (e) {
+    console.error(e);
+    setStatus("#ocrStatus", "Die Texterkennung hat nicht geklappt. Prüfe die Internetverbindung (beim ersten Mal nötig) und versuche es nochmals.", "err");
+  }
+}
+
+/* ================= Bearbeiten ================= */
+function newCard() { return { id: "c" + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), f: {}, front: null, back: null, isNew: true }; }
+function getForm() { const o = {}; FIELDS.forEach(k => o[k] = ($("#f_" + k).value || "").trim()); return o; }
+function setForm(o) { FIELDS.forEach(k => $("#f_" + k).value = (o && o[k]) || ""); }
+function showEdit() {
+  const c = state.cur;
+  $("#imgFront").src = c.front ? blobUrl("ef", c.front) : ""; if (!c.front) $("#imgFront").removeAttribute("src");
+  $("#imgBack").src = c.back ? blobUrl("eb", c.back) : ""; if (!c.back) $("#imgBack").removeAttribute("src");
+  document.querySelectorAll("[data-retake]").forEach(b => b.textContent = c[b.dataset.retake] ? "Neu" : "Hinzufügen");
+  $("#editBadge").textContent = c.isNew ? "Neue Karte" : "Gespeicherte Karte";
+  $("#btnDel").hidden = !!c.isNew; $("#delConfirm").hidden = true;
+  $("#rawText").textContent = c.raw || ""; $("#rawBox").hidden = !c.raw;
+  setStatus("#editStatus", "");
+  show("edit");
+}
+function openCard(c) {
+  state.cur = { ...c, f: { ...(c.f || {}) }, isNew: false };
+  setForm(state.cur.f); $("#ocrBox").hidden = true; showEdit();
+}
+document.querySelectorAll("[data-retake]").forEach(b => b.addEventListener("click", () => { state.retake = true; openCam(b.dataset.retake); }));
+$("#editBack").addEventListener("click", () => { show("home"); });
+$("#form").addEventListener("submit", e => e.preventDefault());
+
+$("#btnSave").addEventListener("click", async () => {
+  const c = state.cur; const f = getForm();
+  if (!FIELDS.some(k => f[k]) && !c.front) { setStatus("#editStatus", "Noch nichts zu speichern.", "warn"); return; }
+  const now = Date.now();
+  try {
+    const thumb = c.dirty || !c.thumb ? (c.front ? await makeThumb(c.front) : c.back ? await makeThumb(c.back) : null) : c.thumb;
+    const rec = { id: c.id, f, front: c.front || null, back: c.back || null, thumb, raw: c.raw || "", created: c.created || now, updated: now };
+    await dbPut(rec);
+    Object.assign(c, rec, { isNew: false, dirty: false });
+    await loadCards();
+    setStatus("#homeStatus", "«" + nameOf(f) + "» gespeichert.", "ok");
+    show("home");
+  } catch (e) { setStatus("#editStatus", "Speichern hat nicht geklappt: " + (e && e.name === "QuotaExceededError" ? "Speicher voll." : "bitte nochmals versuchen."), "err"); }
+});
+$("#btnDel").addEventListener("click", () => { $("#delConfirm").hidden = false; $("#btnDel").hidden = true; });
+$("#btnDelNo").addEventListener("click", () => { $("#delConfirm").hidden = true; $("#btnDel").hidden = false; });
+$("#btnDelYes").addEventListener("click", async () => {
+  try { await dbDel(state.cur.id); await loadCards(); setStatus("#homeStatus", "Karte gelöscht.", "ok"); show("home"); }
+  catch (e) { setStatus("#editStatus", "Löschen hat nicht geklappt.", "err"); }
+});
+
+/* ================= vCard ================= */
+function esc(v) { return String(v).replace(/\\/g, "\\\\").replace(/\n/g, "\\n").replace(/,/g, "\\,").replace(/;/g, "\\;"); }
+function fold(line) {
+  const out = []; let cur = "", bytes = 0; const enc = new TextEncoder();
+  for (const ch of line) { const b = enc.encode(ch).length; if (bytes + b > (out.length ? 74 : 75)) { out.push(cur); cur = ""; bytes = 0; } cur += ch; bytes += b; }
+  out.push(cur); return out.join("\r\n ");
+}
+function vcard(o, photoB64) {
+  const L = ["BEGIN:VCARD", "VERSION:3.0"];
+  const fn = [o.vorname, o.nachname].filter(Boolean).join(" ") || o.firma || "Kontakt";
+  L.push("N:" + esc(o.nachname || "") + ";" + esc(o.vorname || "") + ";;;", "FN:" + esc(fn));
+  if (o.firma || o.abteilung) L.push("ORG:" + esc(o.firma || "") + (o.abteilung ? ";" + esc(o.abteilung) : ""));
+  if (o.funktion) L.push("TITLE:" + esc(o.funktion));
+  if (o.mobil) L.push("TEL;TYPE=CELL:" + esc(o.mobil));
+  if (o.telefon) L.push("TEL;TYPE=WORK,VOICE:" + esc(o.telefon));
+  if (o.fax) L.push("TEL;TYPE=WORK,FAX:" + esc(o.fax));
+  if (o.email) L.push("EMAIL;TYPE=INTERNET,WORK:" + esc(o.email));
+  if (o.web) L.push("URL:" + esc(/^https?:\/\//i.test(o.web) ? o.web : "https://" + o.web));
+  if (o.strasse || o.ort || o.plz || o.land) L.push("ADR;TYPE=WORK:;;" + esc(o.strasse || "") + ";" + esc(o.ort || "") + ";;" + esc(o.plz || "") + ";" + esc(o.land || ""));
+  if (o.notiz) L.push("NOTE:" + esc(o.notiz));
+  if (photoB64) L.push("PHOTO;ENCODING=b;TYPE=JPEG:" + photoB64);
+  L.push("END:VCARD");
+  return L.map(fold).join("\r\n") + "\r\n";
+}
+function fileBase(o) { return ([o.vorname, o.nachname].filter(Boolean).join(" ") || o.firma || "Kontakt").normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^A-Za-z0-9 _-]/g, "").trim().replace(/\s+/g, "_") || "Kontakt"; }
+async function photoB64(blob) {
+  if (!blob) return null;
+  const c = scaleToCanvas(await loadBitmap(blob), 480);
+  return c.toDataURL("image/jpeg", 0.7).split(",")[1];
+}
+function download(blob, name) {
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 30000);
+}
+async function currentVcf() {
+  const o = getForm(); const txt = vcard(o, await photoB64(state.cur.front));
+  return new File([txt], fileBase(o) + ".vcf", { type: "text/vcard" });
+}
+$("#btnContact").addEventListener("click", async () => {
+  const file = await currentVcf();
+  download(file, file.name);
+  setStatus("#editStatus", "vCard gespeichert. Tippe in der Download-Meldung auf «Öffnen» und wähle Kontakte.", "ok");
+});
+if (navigator.canShare) {
+  try { if (navigator.canShare({ files: [new File(["x"], "t.vcf", { type: "text/vcard" })] })) $("#btnShare").hidden = false; } catch (e) {}
+}
+$("#btnShare").addEventListener("click", async () => {
+  const file = await currentVcf();
+  try { await navigator.share({ files: [file], title: file.name }); }
+  catch (e) { if (e && e.name !== "AbortError") setStatus("#editStatus", "Teilen hat nicht geklappt. Nutze «Zu Kontakten».", "err"); }
+});
+$("#btnVcfAll").addEventListener("click", () => {
+  const txt = state.cards.map(c => vcard(c.f || {})).join("");
+  download(new Blob([txt], { type: "text/vcard" }), "Visitenkarten.vcf");
+  setStatus("#homeStatus", state.cards.length === 1 ? "1 Kontakt als vCard gespeichert." : state.cards.length + " Kontakte als vCard gespeichert.", "ok");
+});
+
+/* ================= Excel ================= */
+function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+const XCOLS = [["vorname", "Vorname"], ["nachname", "Nachname"], ["firma", "Firma"], ["funktion", "Funktion"], ["abteilung", "Abteilung"], ["mobil", "Mobile"], ["telefon", "Telefon Geschäft"], ["fax", "Fax"], ["email", "E-Mail"], ["web", "Website"], ["strasse", "Strasse"], ["plz", "PLZ"], ["ort", "Ort"], ["land", "Land"], ["notiz", "Notiz"]];
+function stamp() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+$("#btnXlsx").addEventListener("click", async () => {
+  try {
+    if (!window.XLSX) { setStatus("#homeStatus", "Excel wird vorbereitet …"); await loadScript("vendor/xlsx.full.min.js"); }
+    const head = [...XCOLS.map(x => x[1]), "Erfasst am", "Rückseite"];
+    const rows = state.cards.map(c => { const f = c.f || {}, r = {}; XCOLS.forEach(([k, h]) => r[h] = f[k] || ""); r["Erfasst am"] = fmtDate.format(new Date(c.created || Date.now())); r["Rückseite"] = c.back ? "ja" : "nein"; return r; });
+    const ws = XLSX.utils.json_to_sheet(rows, { header: head });
+    ws["!cols"] = [...XCOLS.map(([k]) => ({ wch: k === "notiz" ? 50 : ["strasse", "email", "firma"].includes(k) ? 28 : 16 })), { wch: 12 }, { wch: 10 }];
+    ws["!autofilter"] = { ref: ws["!ref"] };
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Visitenkarten");
+    const data = XLSX.write(wb, { type: "array", bookType: "xlsx" });
+    download(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "Visitenkarten_" + stamp() + ".xlsx");
+    setStatus("#homeStatus", "Excel-Datei mit " + rows.length + " Karten gespeichert.", "ok");
+  } catch (e) { setStatus("#homeStatus", "Excel-Export hat nicht geklappt.", "err"); }
+});
+
+/* ================= Sicherung ================= */
+const toDataUrl = b => b ? new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); }) : Promise.resolve(null);
+const fromDataUrl = async d => d ? (await fetch(d)).blob() : null;
+$("#btnBackup").addEventListener("click", async () => {
+  setStatus("#homeStatus", "Sicherung wird erstellt …");
+  const out = [];
+  for (const c of state.cards) out.push({ ...c, front: await toDataUrl(c.front), back: await toDataUrl(c.back), thumb: await toDataUrl(c.thumb) });
+  download(new Blob([JSON.stringify({ app: "kartenscan", version: 1, cards: out })], { type: "application/json" }), "Kartenscan_Sicherung_" + stamp() + ".json");
+  setStatus("#homeStatus", "Sicherung gespeichert (" + out.length + " Karten). Lege die Datei zum Beispiel in Google Drive ab.", "ok");
+});
+$("#inRestore").addEventListener("change", async e => {
+  const f = e.target.files && e.target.files[0]; e.target.value = ""; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text()); if (!j || j.app !== "kartenscan" || !Array.isArray(j.cards)) throw new Error("format");
+    let n = 0;
+    for (const c of j.cards) { if (!c.id) continue; await dbPut({ ...c, front: await fromDataUrl(c.front), back: await fromDataUrl(c.back), thumb: await fromDataUrl(c.thumb) }); n++; }
+    await loadCards(); setStatus("#homeStatus", n + " Karten aus der Sicherung geladen.", "ok");
+  } catch (err) { setStatus("#homeStatus", "Diese Datei ist keine Kartenscan-Sicherung.", "err"); }
+});
+
+/* ================= Installieren / Offline ================= */
+let installEvt = null;
+window.addEventListener("beforeinstallprompt", e => { e.preventDefault(); installEvt = e; $("#btnInstall").hidden = false; $("#installHint").textContent = ""; });
+$("#btnInstall").addEventListener("click", async () => { if (!installEvt) return; installEvt.prompt(); await installEvt.userChoice.catch(() => {}); installEvt = null; $("#btnInstall").hidden = true; });
+if (!matchMedia("(display-mode: standalone)").matches) $("#installHint").textContent = "Tipp: Im Chrome-Menü (⋮) «Zum Startbildschirm hinzufügen» wählen, dann startet Kartenscan wie eine normale App.";
+if ("serviceWorker" in navigator && location.protocol === "https:") navigator.serviceWorker.register("sw.js").catch(() => {});
+window.addEventListener("pagehide", stopCamera);
+document.addEventListener("visibilitychange", () => { if (document.hidden && !$("#cam").hidden) stopCamera(); else if (!document.hidden && !$("#cam").hidden && !state.stream) startCamera(); });
+
+loadCards();
+})();

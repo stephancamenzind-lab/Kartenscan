@@ -1,0 +1,203 @@
+/* Kartenscan – erkennt Kontaktfelder aus dem OCR-Text einer Visitenkarte.
+   Läuft im Browser (window.KSParse) und in Node (module.exports) für Tests. */
+(function (root) {
+  "use strict";
+
+  const LEGAL = /\b(AG|GmbH|SA|S\.A\.|Sàrl|Sarl|SARL|Sagl|SAGL|SNC|Ltd\.?|LLC|Inc\.?|Corp\.?|KG|OHG|e\.K\.|eG|Co\.|Genossenschaft|Holding|Stiftung|Verein|Treuhand|Group|Gruppe|Partners?|Associates|Consulting|Services|Solutions|Technologies|Systems|Bank|Versicherung|Assurances?|Assicurazioni|Immobilien|Architekten|Anwälte|Rechtsanwälte|Kanzlei|Studio|Atelier|Praxis|Klinik|Hotel|Restaurant|Garage)\b/i;
+  const FUNC = /\b(CEO|CFO|CTO|COO|CMO|CIO|CDO|VR|Verwaltungsrat\w*|Präsident\w*|President|Président\w*|Presidente|Vizepräsident\w*|Vice|Geschäftsführ\w*|Geschäftsleit\w*|Inhaber\w*|Owner|Gründer\w*|Founder|Co-Founder|Mitinhaber\w*|Partner\w*|Associé\w*|Socio|Leiter\w*|Leitung|Head|Teamleit\w*|Bereichsleit\w*|Abteilungsleit\w*|Projektleit\w*|Filialleit\w*|Manager\w*|Managing|Direktor\w*|Director|Directeur|Directrice|Direttore|Direttrice|Berater\w*|Beraterin|Consultant|Conseill\w*|Consulente|Verkauf\w*|Vertrieb\w*|Sales|Vente\w*|Vendite|Marketing|Account|Key|Officer|Executive|Senior|Junior|Assistent\w*|Assistant\w*|Assistente|Sachbearbeit\w*|Spezialist\w*|Specialist|Spécialiste|Specialista|Fachfrau|Fachmann|Fach\w+|Ingenieur\w*|Engineer|Ingénieur\w*|Ingegnere|Architekt\w*|Architect\w*|Architecte|Architetto|Entwickler\w*|Developer|Designer\w*|Treuhänder\w*|Anwalt|Anwältin|Rechtsanwält\w*|Avocat\w*|Avvocato|Notar\w*|Arzt|Ärztin|Médecin|Medico|Agent\w*|Agente|Makler\w*|Broker|Coach|Trainer\w*|Responsable|Responsabile|Chef\w*|Capo|Collaborat\w*|Mitarbeiter\w*|Kundenberat\w*|Kundenbetreu\w*|Analyst\w*|Controller|Buchhalt\w*|Lehrer\w*|Professor\w*|Prof\.|Dr\.|Dipl\.|lic\.|MBA|MSc|BSc|eidg\.)/;
+  const STREET = /(strasse|straße|str\.|gasse|weg|platz|allee|ring|rain|halde|matte|hof|graben|quai|ufer|steig|stutz|rue|route|chemin|ch\.|avenue|av\.|boulevard|bd\.?|place|impasse|via|viale|piazza|corso|vicolo|largo|street|road|lane|drive|square|postfach|case postale|casella postale|p\.?o\.? box)\b/i;
+  const DEPT = /\b(Abteilung|Department|Dept\.?|Département|Dipartimento|Bereich|Division|Team|Service|Servizio)\b/i;
+  const NAME_PARTICLE = /^(von|van|de|di|da|del|della|der|den|du|le|la|zu|zur|ten|ter|vom|dos|das)$/i;
+  const WEBMAIL = /^(gmail|googlemail|bluewin|gmx|hotmail|outlook|live|yahoo|icloud|me|mac|sunrise|hispeed|swissonline|web|t-online|freesurf|orange|proton|protonmail|yandex|aol|msn|vtxmail|green|quickline)\./i;
+  const COUNTRY_BY_CODE = { "41": "Schweiz", "49": "Deutschland", "43": "Österreich", "33": "Frankreich", "39": "Italien", "423": "Liechtenstein", "44": "Grossbritannien", "1": "USA", "31": "Niederlande", "32": "Belgien", "352": "Luxemburg", "34": "Spanien" };
+  const COUNTRY_PREFIX = { CH: "Schweiz", D: "Deutschland", DE: "Deutschland", A: "Österreich", AT: "Österreich", FL: "Liechtenstein", LI: "Liechtenstein", F: "Frankreich", FR: "Frankreich", I: "Italien", IT: "Italien" };
+  const COUNTRY_WORDS = [[/\b(Schweiz|Switzerland|Suisse|Svizzera|Swiss)\b/i, "Schweiz"], [/\b(Deutschland|Germany|Allemagne|Germania)\b/i, "Deutschland"], [/\b(Österreich|Austria|Autriche)\b/i, "Österreich"], [/\b(Liechtenstein)\b/i, "Liechtenstein"], [/\b(Frankreich|France|Francia)\b/i, "Frankreich"], [/\b(Italien|Italy|Italie|Italia)\b/i, "Italien"]];
+
+  function clean(s) {
+    return s.replace(/[|•·●▪■◆►»«“”„"]/g, " ").replace(/\s{2,}/g, " ").trim();
+  }
+  function cap(w) { return w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w; }
+
+  // ---------- Telefon ----------
+  function normPhone(raw, defCode) {
+    let s = raw.replace(/\(0\)/g, "").replace(/[^\d+]/g, "");
+    if (s.startsWith("00")) s = "+" + s.slice(2);
+    if (!s.startsWith("+")) {
+      if (s.startsWith("0")) s = "+" + (defCode || "41") + s.slice(1);
+      else return raw.trim();
+    }
+    const d = s.slice(1);
+    if (d.startsWith("41") && d.length === 11) { // +41 79 123 45 67
+      const n = d.slice(2);
+      return "+41 " + n.slice(0, 2) + " " + n.slice(2, 5) + " " + n.slice(5, 7) + " " + n.slice(7);
+    }
+    if (d.startsWith("423") && d.length === 10) return "+423 " + d.slice(3, 6) + " " + d.slice(6, 8) + " " + d.slice(8);
+    let cc = ["423", "352"].find(c => d.startsWith(c)) || (d.startsWith("1") ? "1" : d.slice(0, 2));
+    const rest = d.slice(cc.length);
+    return "+" + cc + " " + rest.replace(/(\d{3,4})(?=\d{3,})/, "$1 ").trim();
+  }
+  function isMobile(norm) {
+    return /^\+41 7[5-9]/.test(norm) || /^\+49 1[5-7]/.test(norm) || /^\+43 6/.test(norm) || /^\+33 [67]/.test(norm) || /^\+39 3/.test(norm) || /^\+423 [67]/.test(norm) || /^\+44 7/.test(norm);
+  }
+  const PHONE_RE = /(?:\+|00)?\s?\d[\d\s\/().\-–]{6,}\d/g;
+  function phoneLabel(before) {
+    const b = before.toLowerCase();
+    if (/(fax|telefax|\bf\b|f\.)\s*[:.]?\s*$/.test(b)) return "fax";
+    if (/(mobile?|mob\.?|natel|handy|cell|portable|cellulare|\bm\b|m\.)\s*[:.]?\s*$/.test(b)) return "mobil";
+    if (/(tel\.?|telefon|téléphone|telefono|phone|direkt|direct|diretto|office|büro|zentrale|\bt\b|t\.|\bp\b|d\.|\bd\b)\s*[:.]?\s*$/.test(b)) return "telefon";
+    return "";
+  }
+
+  // ---------- Hauptfunktion ----------
+  function parse(front, back) {
+    const f = { vorname: "", nachname: "", firma: "", funktion: "", abteilung: "", mobil: "", telefon: "", email: "", web: "", strasse: "", plz: "", ort: "", land: "", fax: "", notiz: "" };
+    const allText = [front || "", back || ""].join("\n");
+    let lines = allText.split(/\r?\n/).map(clean).filter(l => l.length >= 2 && /[A-Za-zÀ-ÿ0-9]/.test(l) && (l.replace(/[^A-Za-zÀ-ÿ0-9]/g, "").length / l.length) > 0.45);
+    const used = new Set();
+
+    // E-Mail
+    const fixedText = allText.replace(/\s*(@|\(at\)|\[at\])\s*/gi, "@").replace(/@\s*\./g, "@");
+    const em = fixedText.match(/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i);
+    if (em) f.email = em[0].replace(/[.,;]+$/, "").toLowerCase();
+    lines.forEach((l, i) => { if (/@|\(at\)/i.test(l) && !/\d{4,}/.test(l.replace(/\S+@\S+/, ""))) used.add(i); });
+    const emailDomain = f.email ? f.email.split("@")[1] : "";
+    const emailLocal = f.email ? f.email.split("@")[0] : "";
+
+    // Web
+    for (let i = 0; i < lines.length; i++) {
+      const l = lines[i];
+      if (/@/.test(l)) continue;
+      const m = l.match(/\b(?:https?:\/\/)?(?:www\.)?[a-z0-9][a-z0-9\-]*(?:\.[a-z0-9\-]+)*\.(?:ch|com|de|li|at|fr|it|net|org|swiss|eu|io|info|biz|co|app|shop|online|digital|tech|ag|gmbh|zuerich|bern|luzern|basel|geneve|ticino)\b(?:\/[^\s]*)?/i);
+      if (m && !/linkedin|xing|facebook|instagram|twitter/i.test(m[0])) {
+        if (!f.web || /www\./i.test(m[0])) f.web = m[0].replace(/^https?:\/\//i, "").replace(/\/$/, "").toLowerCase();
+        if (l.replace(m[0], "").replace(/[^A-Za-zÀ-ÿ]/g, "").length < 6) used.add(i);
+      }
+    }
+    if (!f.web && emailDomain && !WEBMAIL.test(emailDomain)) f.web = "www." + emailDomain;
+
+    // Land aus Vorwahl / Text (für Telefon-Default)
+    let defCode = "41";
+    const ccM = allText.match(/(?:^|[^\d])(?:\+|00)\s?(423|352|41|49|43|33|39|44|31|32|34|1)\b/);
+    if (ccM) defCode = ccM[1];
+
+    // Telefon
+    const phones = [];
+    lines.forEach((l, i) => {
+      if (/@/.test(l)) return;
+      let m; PHONE_RE.lastIndex = 0;
+      let hit = false;
+      while ((m = PHONE_RE.exec(l))) {
+        const digits = m[0].replace(/\D/g, "");
+        if (digits.length < 9 || digits.length > 15) continue;
+        if (/^(CH|D|A|F|I|FL)?-?\d{4,5}\s+[A-Za-zÀ-ÿ]/.test(l.slice(m.index)) && digits.length <= 5) continue;
+        const label = phoneLabel(l.slice(0, m.index));
+        const norm = normPhone(m[0], defCode);
+        phones.push({ label, norm });
+        hit = true;
+      }
+      if (hit && l.replace(PHONE_RE, "").replace(/(tel|telefon|phone|fax|mobile?|natel|direkt|direct|zentrale|[tfmdp])\.?\s*:?/gi, "").replace(/[^A-Za-zÀ-ÿ]/g, "").length < 4) used.add(i);
+    });
+    for (const p of phones) {
+      let k = p.label || (isMobile(p.norm) ? "mobil" : "telefon");
+      if (f[k]) { if (k === "telefon" && !f.mobil && isMobile(p.norm)) k = "mobil"; else if (f[k] === p.norm) continue; else { f.notiz += (f.notiz ? "\n" : "") + "Weitere Nummer: " + p.norm; continue; } }
+      f[k] = p.norm;
+    }
+
+    // PLZ / Ort
+    for (let i = 0; i < lines.length; i++) {
+      if (used.has(i)) continue;
+      const l = lines[i];
+      const m = l.match(/(?:^|[\s,])(?:(CH|D|DE|A|AT|FL|LI|F|FR|I|IT)\s?[-–]\s?)?(\d{4,5})\s+([A-ZÄÖÜÉÈÀ][A-Za-zÀ-ÿ.'\- ]{1,40}?)(?:\s*[,/]|$)/);
+      if (m && !/@/.test(l)) {
+        f.plz = m[2]; f.ort = m[3].trim().replace(/\s+(Schweiz|Switzerland|Suisse|Svizzera|Deutschland|Germany|Österreich|Austria)$/i, "");
+        if (m[1]) f.land = COUNTRY_PREFIX[m[1].toUpperCase()] || "";
+        used.add(i);
+        // Strasse in derselben Zeile (vor der PLZ)?
+        const pre = l.slice(0, m.index).replace(/[,\s]+$/, "");
+        if (pre && /\d/.test(pre) && !f.strasse) f.strasse = pre;
+        // sonst Zeile davor
+        if (!f.strasse) {
+          for (let j = i - 1; j >= Math.max(0, i - 2); j--) {
+            if (!used.has(j) && (STREET.test(lines[j]) || /^[A-ZÄÖÜ][A-Za-zÀ-ÿ.\- ]+\s\d+[a-zA-Z]?$/.test(lines[j]))) { f.strasse = lines[j]; used.add(j); break; }
+          }
+        }
+        break;
+      }
+    }
+    if (!f.strasse) {
+      const i = lines.findIndex((l, i) => !used.has(i) && STREET.test(l) && /\d/.test(l));
+      if (i >= 0) { f.strasse = lines[i]; used.add(i); }
+    }
+    for (const [re, name] of COUNTRY_WORDS) if (re.test(allText)) { if (!f.land) f.land = name; lines.forEach((l, i) => { if (l.replace(re, "").trim().length < 2) used.add(i); }); }
+    if (!f.land) {
+      if (COUNTRY_BY_CODE[defCode] && (ccM || f.plz)) f.land = (f.plz && f.plz.length === 4 && defCode === "41") || defCode !== "41" ? COUNTRY_BY_CODE[defCode] : (f.plz.length === 4 ? "Schweiz" : "");
+      else if (/\.ch$/.test(f.web) && f.plz.length === 4) f.land = "Schweiz";
+      else if (/\.de$/.test(f.web) && f.plz.length === 5) f.land = "Deutschland";
+    }
+
+    // Abteilung
+    lines.forEach((l, i) => { if (!f.abteilung && !used.has(i) && DEPT.test(l) && l.split(" ").length <= 6) { f.abteilung = l; used.add(i); } });
+
+    // Firma
+    const firmaIdx = lines.findIndex((l, i) => !used.has(i) && LEGAL.test(l) && !FUNC.test(l.replace(/\bPartner\w*/i, "")) && l.length <= 60);
+    if (firmaIdx >= 0) { f.firma = lines[firmaIdx]; used.add(firmaIdx); }
+
+    // Name
+    const localParts = emailLocal.toLowerCase().split(/[._\-]/).filter(x => x.length >= 2);
+    let best = null;
+    lines.forEach((l, i) => {
+      if (used.has(i) || /\d|@|\//.test(l)) return;
+      const words = l.replace(/,.*$/, "").split(/\s+/).filter(Boolean);
+      if (words.length < 2 || words.length > 5) return;
+      const core = words.filter(w => !/^(Dr\.?|Prof\.?|Dipl\.?|lic\.?|med\.?|phil\.?|iur\.?|rer\.?|nat\.?|Ing\.?|MBA|MSc|BSc|PhD)$/i.test(w));
+      if (core.length < 2 || core.length > 4) return;
+      if (!core.every(w => /^[A-ZÄÖÜÉÈÀÂÎÔÇ][A-Za-zÀ-ÿ'’\-]+\.?$/.test(w) || NAME_PARTICLE.test(w))) return;
+      if (LEGAL.test(l) || STREET.test(l) || DEPT.test(l)) return;
+      let score = 0;
+      const lw = core.map(w => w.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""));
+      for (const lp of localParts) {
+        const lpn = lp.normalize("NFD").replace(/[̀-ͯ]/g, "");
+        if (lw.some(w => w.replace(/[^a-z]/g, "") === lpn || (lpn.length >= 4 && w.startsWith(lpn)))) score += 4;
+      }
+      if (emailLocal.length >= 2 && lw.length && emailLocal.toLowerCase().startsWith(lw[0][0]) && emailLocal.toLowerCase().includes(lw[lw.length - 1].replace(/[^a-z]/g, ""))) score += 3;
+      if (FUNC.test(l)) score -= 3;
+      if (core.length === 2) score += 1;
+      if (l === l.toUpperCase() && l.length > 3) score -= 0.5;
+      score -= i * 0.1;
+      if (!best || score > best.score) best = { i, score, words };
+    });
+    if (best && best.score > -2) {
+      used.add(best.i);
+      let w = best.words.slice();
+      if (w.every(x => x === x.toUpperCase())) w = w.map(x => x.split("-").map(cap).join("-"));
+      let k = w.length - 1;
+      while (k > 1 && NAME_PARTICLE.test(w[k - 1])) k--;
+      f.vorname = w.slice(0, k).join(" ");
+      f.nachname = w.slice(k).join(" ");
+    } else if (localParts.length >= 2 && !/^(info|kontakt|contact|office|mail|admin|sales|verkauf|support|hello|hallo)$/.test(localParts[0])) {
+      f.vorname = cap(localParts[0]); f.nachname = cap(localParts[localParts.length - 1]);
+    }
+
+    // Funktion
+    const funcIdx = lines.findIndex((l, i) => !used.has(i) && FUNC.test(l) && !/@/.test(l) && l.length <= 70);
+    if (funcIdx >= 0) {
+      f.funktion = lines[funcIdx]; used.add(funcIdx);
+      if (funcIdx + 1 < lines.length && !used.has(funcIdx + 1) && FUNC.test(lines[funcIdx + 1]) && lines[funcIdx + 1].length < 40) { f.funktion += ", " + lines[funcIdx + 1]; used.add(funcIdx + 1); }
+    }
+
+    // Firma ohne Rechtsform: grösste/oberste übrige Zeile oder aus E-Mail-Domain
+    if (!f.firma) {
+      const i = lines.findIndex((l, i) => !used.has(i) && !/\d|@/.test(l) && l.length >= 2 && l.length <= 40 && l.split(" ").length <= 5);
+      if (i >= 0 && i <= 3) { f.firma = lines[i]; used.add(i); }
+      else if (emailDomain && !WEBMAIL.test(emailDomain)) f.firma = emailDomain.split(".")[0].split("-").map(cap).join("-");
+    }
+
+    // Rest in die Notiz (LinkedIn, Slogans, Rückseite)
+    const rest = lines.filter((l, i) => !used.has(i) && l.length >= 3);
+    if (rest.length) f.notiz = (f.notiz ? f.notiz + "\n" : "") + rest.join("\n").slice(0, 600);
+    return f;
+  }
+
+  const api = { parse, normPhone, isMobile };
+  if (typeof module !== "undefined" && module.exports) module.exports = api; else root.KSParse = api;
+})(typeof self !== "undefined" ? self : this);

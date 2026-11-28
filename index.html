@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="de-CH">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Kartenscan</title>
+<meta name="description" content="Visitenkarten mit Vorder- und Rückseite scannen, Kontaktdaten erkennen und als vCard oder Excel exportieren.">
+<meta name="theme-color" content="#1d5e86">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<!-- ===== Kartei ===== -->
+<main id="home" class="screen">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Visitenkarten</div>
+      <h1>Kartenscan</h1>
+    </div>
+    <span class="badge" id="countBadge">0 Karten</span>
+  </header>
+
+  <button class="scan-cta" id="btnScan">
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/><rect x="6.5" y="8" width="11" height="8" rx="1"/></svg>
+    <span><strong>Karte scannen</strong><small>Vorderseite, dann Rückseite</small></span>
+  </button>
+
+  <input id="q" type="search" placeholder="Suchen nach Name, Firma, Ort …" aria-label="Karten durchsuchen">
+  <div id="cards" class="cards"></div>
+
+  <section class="tools">
+    <h2>Export</h2>
+    <div class="row">
+      <button id="btnXlsx">Alle als Excel</button>
+      <button id="btnVcfAll">Alle als vCard</button>
+    </div>
+    <h2>Sicherung</h2>
+    <p class="note">Deine Karten bleiben nur auf diesem Handy. Mach ab und zu eine Sicherung, zum Beispiel in Google Drive.</p>
+    <div class="row">
+      <button id="btnBackup">Sicherung speichern</button>
+      <label class="btn" for="inRestore">Sicherung laden</label>
+      <input id="inRestore" class="vh" type="file" accept=".json,application/json">
+    </div>
+    <div class="status" id="homeStatus" role="status"></div>
+    <p class="note" id="installHint"></p>
+    <button id="btnInstall" hidden>Als App installieren</button>
+  </section>
+</main>
+
+<!-- ===== Kamera ===== -->
+<section id="cam" class="screen cam" hidden aria-label="Kamera">
+  <video id="video" playsinline muted autoplay></video>
+  <div class="shade"><div class="frame" id="frame"><span class="fc a"></span><span class="fc b"></span><span class="fc c"></span><span class="fc d"></span></div></div>
+  <div class="cam-top">
+    <button class="cam-btn" id="camClose" aria-label="Abbrechen">✕</button>
+    <div class="cam-label" id="camLabel">Vorderseite</div>
+    <button class="cam-btn" id="camTorch" aria-label="Licht" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg></button>
+  </div>
+  <div class="cam-hint" id="camHint">Karte in den Rahmen legen</div>
+  <div class="cam-bottom">
+    <label class="cam-btn wide" for="inGallery">Galerie</label>
+    <input id="inGallery" class="vh" type="file" accept="image/*">
+    <button class="shutter" id="shutter" aria-label="Foto aufnehmen"></button>
+    <button class="cam-btn wide" id="camOrient">Hochformat</button>
+  </div>
+  <button class="skip" id="camSkip" hidden>Keine Rückseite, weiter</button>
+  <div class="cam-error" id="camError" hidden>
+    <p id="camErrorText">Die Kamera ist nicht verfügbar.</p>
+    <label class="btn primary" for="inCamFallback">Foto mit Kamera-App</label>
+    <input id="inCamFallback" class="vh" type="file" accept="image/*" capture="environment">
+    <label class="btn" for="inGallery">Aus Galerie wählen</label>
+    <button id="camErrClose">Abbrechen</button>
+  </div>
+  <canvas id="grab" hidden></canvas>
+</section>
+
+<!-- ===== Bearbeiten ===== -->
+<section id="edit" class="screen" hidden>
+  <header class="top">
+    <button class="ghost" id="editBack">‹ Kartei</button>
+    <span class="badge" id="editBadge">Neue Karte</span>
+  </header>
+
+  <div class="shots">
+    <figure><img id="imgFront" alt="Vorderseite"><figcaption>Vorderseite <button class="ghost sm" data-retake="front">Neu</button></figcaption></figure>
+    <figure><img id="imgBack" alt="Rückseite"><figcaption>Rückseite <button class="ghost sm" data-retake="back">Neu</button></figcaption></figure>
+  </div>
+
+  <div class="ocr" id="ocrBox" hidden>
+    <div class="bar"><span id="ocrBar"></span></div>
+    <div class="status" id="ocrStatus">Texterkennung läuft …</div>
+  </div>
+
+  <form id="form" class="fields" autocomplete="off">
+    <div class="f"><label for="f_vorname">Vorname</label><input id="f_vorname"></div>
+    <div class="f"><label for="f_nachname">Nachname</label><input id="f_nachname"></div>
+    <div class="f wide"><label for="f_firma">Firma</label><input id="f_firma"></div>
+    <div class="f"><label for="f_funktion">Funktion</label><input id="f_funktion"></div>
+    <div class="f"><label for="f_abteilung">Abteilung</label><input id="f_abteilung"></div>
+    <div class="f"><label for="f_mobil">Mobile</label><input id="f_mobil" type="tel"></div>
+    <div class="f"><label for="f_telefon">Telefon Geschäft</label><input id="f_telefon" type="tel"></div>
+    <div class="f"><label for="f_email">E-Mail</label><input id="f_email" type="email" autocapitalize="off"></div>
+    <div class="f"><label for="f_web">Website</label><input id="f_web" autocapitalize="off"></div>
+    <div class="f wide"><label for="f_strasse">Strasse</label><input id="f_strasse"></div>
+    <div class="f wide"><label for="f_plz">PLZ und Ort</label><div class="split"><input id="f_plz" aria-label="PLZ" inputmode="numeric"><input id="f_ort" aria-label="Ort"></div></div>
+    <div class="f"><label for="f_land">Land</label><input id="f_land"></div>
+    <div class="f"><label for="f_fax">Fax</label><input id="f_fax" type="tel"></div>
+    <div class="f wide"><label for="f_notiz">Notiz</label><textarea id="f_notiz" rows="4"></textarea></div>
+  </form>
+
+  <details class="raw" id="rawBox"><summary>Erkannter Rohtext</summary><pre id="rawText"></pre></details>
+
+  <div class="actions">
+    <button class="primary" id="btnSave">Speichern</button>
+    <button id="btnContact">Zu Kontakten</button>
+    <button id="btnShare" hidden>Teilen</button>
+  </div>
+  <div class="status" id="editStatus" role="status"></div>
+  <div class="row del">
+    <button class="ghost danger" id="btnDel" hidden>Karte löschen</button>
+    <span class="confirm" id="delConfirm" hidden>Wirklich löschen? <button class="danger" id="btnDelYes">Ja, löschen</button><button class="ghost" id="btnDelNo">Abbrechen</button></span>
+  </div>
+</section>
+
+<script src="vendor/tesseract/tesseract.min.js"></script>
+<script src="parse.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
