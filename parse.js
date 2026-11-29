@@ -26,6 +26,17 @@
     } while (s !== prev);
     return s;
   }
+  // Störtext rund um ein Feld entfernen: "PIE = Geschäftsführer SS" -> "Geschäftsführer"
+  const KEEP_SHORT = /^(AG|SA|AB|KG|Co\.?|eG|e\.V\.|Dr\.?|St\.?|Le|La|De|Di|Da|Du|El|Al|di|de|da|du|la|le|&|und|et|e|of|im|am|an|in|zu|für|pour|per|IT|HR|PR|UX|VR|EU)$/;
+  function tidy(s) {
+    if (!s) return s;
+    const segs = s.split(/\s+[=|:;~*#+]+\s+|\s{3,}/).map(x => x.trim()).filter(Boolean);
+    if (segs.length > 1) s = segs.reduce((a, b) => b.replace(/[^A-Za-zÀ-ÿ]/g, "").length > a.replace(/[^A-Za-zÀ-ÿ]/g, "").length ? b : a);
+    let w = s.split(/\s+/);
+    while (w.length > 1 && w[w.length - 1].replace(/[^A-Za-zÀ-ÿ0-9]/g, "").length <= 2 && !KEEP_SHORT.test(w[w.length - 1]) && !/^\d+$/.test(w[w.length - 1])) w.pop();
+    while (w.length > 1 && w[0].replace(/[^A-Za-zÀ-ÿ0-9]/g, "").length <= 2 && !KEEP_SHORT.test(w[0])) w.shift();
+    return w.join(" ").replace(/[\s,;:=\-]+$/, "").trim();
+  }
   function cap(w) { return w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w; }
 
   // ---------- Telefon ----------
@@ -146,11 +157,14 @@
     }
 
     // Abteilung
-    lines.forEach((l, i) => { if (!f.abteilung && !used.has(i) && DEPT.test(l) && l.split(" ").length <= 6) { f.abteilung = l; used.add(i); } });
+    lines.forEach((l, i) => { if (!f.abteilung && !used.has(i) && DEPT.test(l) && l.split(" ").length <= 6) { f.abteilung = tidy(l); used.add(i); } });
 
     // Firma
-    const firmaIdx = lines.findIndex((l, i) => !used.has(i) && LEGAL.test(l) && !FUNC.test(l.replace(/\bPartner\w*/i, "")) && l.length <= 60);
-    if (firmaIdx >= 0) { f.firma = lines[firmaIdx]; used.add(firmaIdx); }
+    const LEGAL_FORM = /\b(AG|GmbH|SA|S\.A\.|Sàrl|Sarl|SARL|Sagl|SAGL|SNC|Ltd\.?|LLC|Inc\.?|Corp\.?|KG|OHG|e\.K\.|eG|Genossenschaft|Stiftung|Verein)\b/;
+    const firmaOk = (l, i) => !used.has(i) && !FUNC.test(l.replace(/\bPartner\w*/i, "")) && l.length <= 60;
+    let firmaIdx = lines.findIndex((l, i) => firmaOk(l, i) && LEGAL_FORM.test(l));
+    if (firmaIdx < 0) firmaIdx = lines.findIndex((l, i) => firmaOk(l, i) && LEGAL.test(l));
+    if (firmaIdx >= 0) { f.firma = tidy(lines[firmaIdx]); used.add(firmaIdx); }
 
     // Name
     const localParts = emailLocal.toLowerCase().split(/[._\-]/).filter(x => x.length >= 2);
@@ -180,7 +194,12 @@
     });
     if (best && best.score > -2) {
       used.add(best.i);
-      let w = best.words.slice();
+      let w = tidy(best.words.join(" ")).split(/\s+/);
+      // Passt die E-Mail (vorname.nachname), Wörter davor ohne Treffer weglassen (z. B. Störtext vom QR-Code)
+      const norm = x => x.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z]/g, "");
+      const hit = w.map(x => localParts.some(lp => { const a = norm(x), b = lp.normalize("NFD").replace(/[\u0300-\u036f]/g, ""); return a && (a === b || (b.length >= 4 && a.startsWith(b)) || (a.length >= 4 && b.includes(a))); }));
+      const firstHit = hit.indexOf(true);
+      if (hit.filter(Boolean).length >= 2 && firstHit > 0) w = w.slice(firstHit).concat([]);
       if (w.every(x => x === x.toUpperCase())) w = w.map(x => x.split("-").map(cap).join("-"));
       let k = w.length - 1;
       while (k > 1 && NAME_PARTICLE.test(w[k - 1])) k--;
@@ -193,19 +212,20 @@
     // Funktion
     const funcIdx = lines.findIndex((l, i) => !used.has(i) && FUNC.test(l) && !/@/.test(l) && l.length <= 70);
     if (funcIdx >= 0) {
-      f.funktion = lines[funcIdx]; used.add(funcIdx);
+      f.funktion = tidy(lines[funcIdx]); used.add(funcIdx);
       if (funcIdx + 1 < lines.length && !used.has(funcIdx + 1) && FUNC.test(lines[funcIdx + 1]) && lines[funcIdx + 1].length < 40) { f.funktion += ", " + lines[funcIdx + 1]; used.add(funcIdx + 1); }
     }
 
     // Firma ohne Rechtsform: grösste/oberste übrige Zeile oder aus E-Mail-Domain
     if (!f.firma) {
       const i = lines.findIndex((l, i) => !used.has(i) && !/\d|@/.test(l) && l.length >= 2 && l.length <= 40 && l.split(" ").length <= 5);
-      if (i >= 0 && i <= 3) { f.firma = lines[i]; used.add(i); }
+      if (i >= 0 && i <= 3) { f.firma = tidy(lines[i]); used.add(i); }
       else if (emailDomain && !WEBMAIL.test(emailDomain)) f.firma = emailDomain.split(".")[0].split("-").map(cap).join("-");
     }
 
     // Rest in die Notiz (LinkedIn, Slogans, Rückseite)
-    const rest = lines.filter((l, i) => !used.has(i) && l.length >= 3);
+    const known = [f.firma, f.vorname + " " + f.nachname, f.funktion].map(x => (x || "").toLowerCase()).filter(x => x.trim());
+    const rest = lines.filter((l, i) => !used.has(i) && l.length >= 3 && !known.some(k => k.includes(tidy(l).toLowerCase())));
     if (rest.length) f.notiz = (f.notiz ? f.notiz + "\n" : "") + rest.join("\n").slice(0, 600);
     return f;
   }
