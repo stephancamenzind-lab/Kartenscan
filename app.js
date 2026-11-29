@@ -117,7 +117,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v8";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v9";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -216,31 +216,37 @@ function findCard(src) {
     blur[yy * W + xx] = sum / n;
   }
   dist = blur;
-  // Otsu-Schwelle
-  const hist = new Uint32Array(256); let maxD = 1; for (let i = 0; i < N; i++) if (dist[i] > maxD) maxD = dist[i];
-  for (let i = 0; i < N; i++) hist[Math.min(255, (dist[i] / maxD * 255) | 0)]++;
-  let sumAll = 0; for (let i = 0; i < 256; i++) sumAll += i * hist[i];
-  let wB = 0, sumB = 0, best = 0, thr = 128;
-  for (let t = 0; t < 256; t++) { wB += hist[t]; if (!wB) continue; const wF = N - wB; if (!wF) break; sumB += t * hist[t]; const mB = sumB / wB, mF = (sumAll - sumB) / wF, v = wB * wF * (mB - mF) * (mB - mF); if (v > best) { best = v; thr = t; } }
-  const cut = Math.max(thr / 255 * maxD, 40);
-  const mask = new Uint8Array(N); for (let i = 0; i < N; i++) mask[i] = dist[i] > cut ? 1 : 0;
-  // grösste zusammenhängende Fläche
-  const seen = new Uint8Array(N), q = new Int32Array(N); let bestC = null;
-  for (let s0 = 0; s0 < N; s0++) {
-    if (!mask[s0] || seen[s0]) continue;
-    let h = 0, t = 0; q[t++] = s0; seen[s0] = 1; let cnt = 0, x0 = W, y0 = H, x1 = 0, y1 = 0;
-    while (h < t) {
-      const p = q[h++], px = p % W, py = (p / W) | 0; cnt++;
-      if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
-      const nb = [p - 1, p + 1, p - W, p + W];
-      for (let k = 0; k < 4; k++) { const n2 = nb[k]; if (n2 < 0 || n2 >= N || seen[n2] || !mask[n2]) continue; if ((k === 0 && px === 0) || (k === 1 && px === W - 1)) continue; seen[n2] = 1; q[t++] = n2; }
+  // Mehrere Schwellen probieren, beste kartenförmige Fläche (nicht am Bildrand) nehmen
+  const sorted = Float32Array.from(dist).sort();
+  const pct = p => sorted[Math.min(N - 1, Math.floor(N * p))];
+  let bestC = null;
+  const seen = new Uint8Array(N), q = new Int32Array(N), mask = new Uint8Array(N);
+  for (const p of [0.6, 0.7, 0.8, 0.88, 0.93, 0.96, 0.98]) {
+    const cut = Math.max(pct(p), 35);
+    for (let i = 0; i < N; i++) mask[i] = dist[i] > cut ? 1 : 0;
+    seen.fill(0);
+    for (let s0 = 0; s0 < N; s0++) {
+      if (!mask[s0] || seen[s0]) continue;
+      let h = 0, t = 0; q[t++] = s0; seen[s0] = 1; let cnt = 0, x0 = W, y0 = H, x1 = 0, y1 = 0;
+      while (h < t) {
+        const pp = q[h++], px = pp % W, py = (pp / W) | 0; cnt++;
+        if (px < x0) x0 = px; if (px > x1) x1 = px; if (py < y0) y0 = py; if (py > y1) y1 = py;
+        if (px > 0 && mask[pp - 1] && !seen[pp - 1]) { seen[pp - 1] = 1; q[t++] = pp - 1; }
+        if (px < W - 1 && mask[pp + 1] && !seen[pp + 1]) { seen[pp + 1] = 1; q[t++] = pp + 1; }
+        if (py > 0 && mask[pp - W] && !seen[pp - W]) { seen[pp - W] = 1; q[t++] = pp - W; }
+        if (py < H - 1 && mask[pp + W] && !seen[pp + W]) { seen[pp + W] = 1; q[t++] = pp + W; }
+      }
+      if (cnt < N * 0.003) continue;
+      if (x0 <= 0 || y0 <= 0 || x1 >= W - 1 || y1 >= H - 1) continue; // berührt den Rand: Hintergrund
+      const bw2 = x1 - x0 + 1, bh2 = y1 - y0 + 1, area = bw2 * bh2;
+      const fill = cnt / area, ratio = Math.max(bw2, bh2) / Math.min(bw2, bh2), share = area / N;
+      if (share > 0.8 || fill < 0.55 || ratio < 1.2 || ratio > 2.3) continue;
+      const score = area * fill * fill;
+      if (!bestC || score > bestC.score) bestC = { score, cnt, x0, y0, x1, y1 };
     }
-    if (!bestC || cnt > bestC.cnt) bestC = { cnt, x0, y0, x1, y1 };
   }
   if (!bestC) return null;
-  const bwid = bestC.x1 - bestC.x0 + 1, bhei = bestC.y1 - bestC.y0 + 1, area = bwid * bhei;
-  const fill = bestC.cnt / area, ratio = Math.max(bwid, bhei) / Math.min(bwid, bhei), share = area / N;
-  if (share > 0.8 || share < 0.004 || fill < 0.5 || ratio < 1.2 || ratio > 2.3) return null;
+  const bwid = bestC.x1 - bestC.x0 + 1, bhei = bestC.y1 - bestC.y0 + 1;
   const k = src.width / W, m = 0.04;
   let bx = (bestC.x0 - bwid * m) * k, by = (bestC.y0 - bhei * m) * k, bW = bwid * (1 + 2 * m) * k, bH = bhei * (1 + 2 * m) * k;
   bx = Math.max(0, bx); by = Math.max(0, by); bW = Math.min(src.width - bx, bW); bH = Math.min(src.height - by, bH);
@@ -275,7 +281,7 @@ function rotateCanvas(src, deg) {
 // Für die Texterkennung: Graustufen, Kontrast strecken, Grösse ~2000px
 async function prepForOcr(blob) {
   const bmp = await loadBitmap(blob);
-  const target = 1600, s = Math.min(2, target / Math.max(bmp.width, bmp.height));
+  const target = 1600, s = Math.min(3, target / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, 0, 0, c.width, c.height);
   const img = x.getImageData(0, 0, c.width, c.height), d = img.data, hist = new Uint32Array(256);
@@ -336,13 +342,34 @@ function onOcrLog(m) {
 async function recognize(blob) {
   const w = await ocrWorker();
   const c = await prepForOcr(blob);
-  let r = await w.recognize(c);
+  let r = await w.recognize(c, {}, { text: true, blocks: true });
   // Kopfüber? Nur bei fast keinem erkannten Text gedreht nochmals versuchen
   if ((r.data.confidence || 0) < 25 && (r.data.text || "").replace(/\W/g, "").length < 15) {
-    const r2 = await w.recognize(rotateCanvas(c, 180));
+    const r2 = await w.recognize(rotateCanvas(c, 180), {}, { text: true, blocks: true });
     if ((r2.data.confidence || 0) > (r.data.confidence || 0) + 10) r = r2;
   }
-  return r.data.text || "";
+  return cleanText(r.data);
+}
+// Wörter mit schlechter Erkennungsqualität weglassen (z. B. Muster aus QR-Code oder Logo)
+function cleanText(data) {
+  const blocks = data.blocks || [];
+  if (!blocks.length) return data.text || "";
+  const out = [];
+  for (const b of blocks) for (const p of (b.paragraphs || [])) for (const l of (p.lines || [])) {
+    const special = (l.words || []).some(wd => /@|www/i.test(wd.text || ""));
+    const words = (l.words || []).filter(wd => {
+      if (special) return (wd.confidence || 0) >= 10;
+      const t = (wd.text || "").trim(), letters = t.replace(/[^A-Za-zÀ-ÿ0-9@.+]/g, "").length, conf = wd.confidence || 0;
+      if (/@|www|[a-z]{2,}\.[a-z]{2,}/i.test(t) && t.length >= 6) return true;
+      if (!t || conf < 30) return false;
+      if (t.replace(/\D/g, "").length >= 2 && conf >= 40) return true;
+      if (conf < 60 && (letters < 3 || t.length <= 3)) return false;
+      if (conf < 70 && letters / t.length < 0.5) return false;
+      return true;
+    }).map(wd => wd.text.trim());
+    if (words.length) out.push(words.join(" "));
+  }
+  return out.join("\n");
 }
 async function runOcr() {
   const card = state.cur; if (!card || (!card.front && !card.back)) return;

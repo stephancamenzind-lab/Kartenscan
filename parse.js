@@ -98,7 +98,7 @@
 
     // Land aus Vorwahl / Text (für Telefon-Default)
     let defCode = "41";
-    const ccM = allText.match(/(?:^|[^\d])(?:\+|00)\s?(423|352|41|49|43|33|39|44|31|32|34|1)\b/);
+    const ccM = allText.match(/(?:^|[^\d])(?:\+\s?|00)(423|352|41|49|43|33|39|44|31|32|34|1)\b/);
     if (ccM) defCode = ccM[1];
 
     // Telefon
