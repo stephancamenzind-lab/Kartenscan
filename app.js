@@ -132,7 +132,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v16";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v17";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -186,6 +186,7 @@ $("#shutter").addEventListener("click", async () => {
   let out = c;
   if (state.portrait) out = rotateCanvas(c, -90);
   const blob = await new Promise(r => out.toBlob(r, "image/jpeg", 0.9));
+  if (state.cur) state.cur["alt_" + state.step] = null;
   captured(blob);
 });
 
@@ -202,6 +203,9 @@ async function fromFile(input) {
     }
     state.smallWarn = Math.max(c.width, c.height) < 900 || (!box && cardTooSmallGuess);
     if (Math.max(c.width, c.height) > 2400) c = scaleToCanvas(c, 2400);
+    // Zuschnitt könnte nur ein Textblock sein (z. B. dunkle Karte auf dunklem Tisch): ganzes Foto als Reserve behalten
+    if (state.cur) state.cur["alt_" + state.step] = box && box.w * box.h < full.width * full.height * 0.5
+      ? await new Promise(r => scaleToCanvas(full, 2400).toBlob(r, "image/jpeg", 0.9)) : null;
     captured(await new Promise(r => c.toBlob(r, "image/jpeg", 0.9)));
   } catch (e) { camFail("Das Bild liess sich nicht öffnen (" + (f.type || "unbekanntes Format") + "). Versuche ein anderes Foto."); }
 }
@@ -272,6 +276,7 @@ $("#inCamFallback").addEventListener("change", e => fromFile(e.target));
 
 function captured(blob) {
   const card = state.cur; card[state.step] = blob; card.dirty = true;
+  if (!(blob && card["alt_" + state.step])) card["alt_" + state.step] = null;
   if (state.retake) { closeCam(); state.retake = false; showEdit(); runOcr(); return; }
   if (state.step === "front") { openCam("back"); }
   else { closeCam(); showEdit(); runOcr(); }
@@ -294,9 +299,9 @@ function rotateCanvas(src, deg) {
   return c;
 }
 // Für die Texterkennung: Graustufen, Kontrast strecken, Grösse ~2000px
-async function prepForOcr(blob) {
+async function prepForOcr(blob, target = 1600) {
   const bmp = await loadBitmap(blob);
-  const target = 1600, s = Math.min(3, target / Math.max(bmp.width, bmp.height));
+  const s = Math.min(3, target / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
   const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, 0, 0, c.width, c.height);
   const img = x.getImageData(0, 0, c.width, c.height), d = img.data, hist = new Uint32Array(256);
@@ -354,10 +359,16 @@ function onOcrLog(m) {
   else if (/loading|initializ/.test(m.status || "")) { p = 0.05 + 0.15 * (m.progress || 0); $("#ocrStatus").textContent = "Texterkennung wird geladen (nur beim ersten Mal etwas länger) …"; }
   if (p) $("#ocrBar").style.width = Math.round(p * 100) + "%";
 }
-async function recognize(blob) {
+async function recognize(blob, target, sparse) {
   const w = await ocrWorker();
-  const c = await prepForOcr(blob);
-  let r = await w.recognize(c, {}, { text: true, blocks: true });
+  const c = await prepForOcr(blob, target);
+  let r;
+  if (sparse) { // verstreuter Text (ganzes Foto): jede Zeile einzeln suchen
+    await w.setParameters({ tessedit_pageseg_mode: "11" });
+    try { r = await w.recognize(c, {}, { text: true, blocks: true }); } finally { await w.setParameters({ tessedit_pageseg_mode: "3" }); }
+    return cleanText(r.data);
+  }
+  r = await w.recognize(c, {}, { text: true, blocks: true });
   // Kopfüber? Nur bei fast keinem erkannten Text gedreht nochmals versuchen
   if ((r.data.confidence || 0) < 25 && (r.data.text || "").replace(/\W/g, "").length < 15) {
     const r2 = await w.recognize(rotateCanvas(c, 180), {}, { text: true, blocks: true });
@@ -394,6 +405,22 @@ async function runOcr() {
     let tf = "", tb = "";
     if (card.front) { ocrPhase = { base: 0.2, span: card.back ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Vorderseite …"; tf = await recognize(card.front); }
     if (card.back) { ocrPhase = { base: card.front ? 0.6 : 0.2, span: card.front ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Rückseite …"; tb = await recognize(card.back); }
+    // Reserve: ganzes Foto lesen, wenn der Zuschnitt verdächtig wenig Text hatte
+    const letters = t => (t.match(/[A-Za-zÀ-ÿ0-9@]/g) || []).length;
+    for (const side of ["front", "back"]) {
+      const alt = card["alt_" + side]; if (!alt || card.ocrToken !== token) continue;
+      card["alt_" + side] = null;
+      const t0 = side === "front" ? tf : tb;
+      if (side === "front") { $("#ocrStatus").textContent = "Prüfe das ganze Foto …"; }
+      let ta = await recognize(alt, 2400);
+      const better = t => letters(t) > letters(t0) * 1.15 + 15;
+      if (!better(ta)) { const ts = await recognize(alt, 2400, true); if (letters(ts) > letters(ta)) ta = ts; }
+      if (better(ta)) {
+        card[side] = alt; card.dirty = true;
+        if (side === "front") tf = ta; else tb = ta;
+        $(side === "front" ? "#imgFront" : "#imgBack").src = blobUrl(side === "front" ? "ef" : "eb", alt);
+      }
+    }
     if (card.ocrToken !== token) return;
     card.raw = (tf ? "— Vorderseite —\n" + tf.trim() : "") + (tb ? "\n\n— Rückseite —\n" + tb.trim() : "");
     $("#rawText").textContent = card.raw;
@@ -404,7 +431,7 @@ async function runOcr() {
     const n = FIELDS.filter(k => k !== "notiz" && found[k]).length;
     const small = state.smallWarn ? " Die Karte war sehr klein im Bild. Für ein gutes Ergebnis näher ran, sodass die Karte das Bild fast füllt." : "";
     let auto = false;
-    try { auto = await saveCurrent(true); } catch (e) {}
+    if (useful(getForm())) try { auto = await saveCurrent(true); } catch (e) {}
     setStatus("#ocrStatus", (n ? n + " Felder erkannt" + (auto ? " und in der Kartei gespeichert" : "") + ". Bitte kurz prüfen, Änderungen mit «Speichern» sichern." : "Kaum Text erkannt. Bitte mit mehr Licht nochmals scannen oder Felder von Hand ausfüllen.") + small, small ? "warn" : n ? "ok" : "warn");
   } catch (e) {
     console.error(e);
@@ -434,13 +461,15 @@ function openCard(c) {
 document.querySelectorAll("[data-retake]").forEach(b => b.addEventListener("click", () => { state.retake = true; openCam(b.dataset.retake); }));
 $("#editBack").addEventListener("click", async () => {
   const c = state.cur;
-  if (c && (c.dirty || c.isNew || c.savedJson !== JSON.stringify(getForm()))) {
+  if (c && (c.dirty || c.isNew || c.savedJson !== JSON.stringify(getForm())) && (!c.isNew || useful(getForm()))) {
     try { if (await saveCurrent(true)) setStatus("#homeStatus", "«" + nameOf(getForm()) + "» automatisch gespeichert.", "ok"); } catch (e) {}
   }
   show("home");
 });
 $("#form").addEventListener("submit", e => e.preventDefault());
 
+// Lohnt sich automatisches Speichern? (kein leeres Foto vom Boden o. ä.)
+function useful(f) { return ["vorname", "nachname", "email", "mobil", "telefon", "web", "strasse"].some(k => f[k]) || (f.firma || "").replace(/\W/g, "").length >= 4; }
 async function saveCurrent(quiet) {
   const c = state.cur; if (!c) return false; const f = getForm();
   if (!FIELDS.some(k => f[k]) && !c.front && !c.back) return false;
