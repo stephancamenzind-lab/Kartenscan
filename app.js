@@ -117,7 +117,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v9";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v10";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -579,6 +579,12 @@ if ("serviceWorker" in navigator && location.protocol === "https:") navigator.se
 window.addEventListener("pagehide", stopCamera);
 document.addEventListener("visibilitychange", () => { if (document.hidden && !$("#cam").hidden) stopCamera(); else if (!document.hidden && !$("#cam").hidden && !state.stream) startCamera(); });
 
+$("#btnRefresh").addEventListener("click", async () => {
+  setStatus("#homeStatus", "Lade neueste Version …");
+  try { const regs = await navigator.serviceWorker.getRegistrations(); await Promise.all(regs.map(r => r.unregister())); } catch (e) {}
+  try { const ks = await caches.keys(); await Promise.all(ks.filter(k => k.startsWith("ks-")).map(k => caches.delete(k))); } catch (e) {}
+  location.replace(location.pathname + "?r=" + Date.now());
+});
 loadCards();
 (window.requestIdleCallback || (f => setTimeout(f, 1500)))(() => ocrWorker().catch(() => {}));
 })();
