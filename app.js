@@ -79,9 +79,16 @@ async function getStream() {
     { audio: false, video: true },
   ];
   let last;
-  for (const c of tries) {
-    try { return await navigator.mediaDevices.getUserMedia(c); }
-    catch (e) { last = e; if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) break; }
+  for (let round = 0; round < 2; round++) {
+    for (const c of tries) {
+      try { return await navigator.mediaDevices.getUserMedia(c); }
+      catch (e) { last = e; if (e && (e.name === "NotAllowedError" || e.name === "SecurityError")) break; }
+    }
+    // Android: Beim allerersten Mal lehnt Chrome oft ab, während die System-Freigabe noch läuft. Einmal still neu versuchen.
+    let perm = "prompt";
+    try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
+    if (perm === "denied" || $("#cam").hidden) break;
+    await new Promise(r => setTimeout(r, 700));
   }
   throw last;
 }
@@ -90,7 +97,10 @@ async function startCamera() {
   if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return camFail("Dieser Browser gibt keinen Kamerazugriff. Nimm das Foto mit der Kamera-App auf.");
   clearTimeout(camTimer);
   // Kommt nach 12 Sekunden kein Bild, Alternativen anbieten
-  camTimer = setTimeout(() => { if (!$("#cam").hidden && !($("#video").videoWidth > 0)) camFail("Die Kamera startet nicht. Tipp: Oben im Menü (⋮) «In Chrome öffnen» wählen. Oder das Foto mit der Kamera-App aufnehmen."); }, 12000);
+  camTimer = setTimeout(async () => {
+    let perm = ""; try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
+    if (perm === "prompt") return; // Nutzer entscheidet noch
+    if (!$("#cam").hidden && !($("#video").videoWidth > 0)) camFail("Die Kamera startet nicht. Tipp: Oben im Menü (⋮) «In Chrome öffnen» wählen. Oder das Foto mit der Kamera-App aufnehmen."); }, 12000);
   try {
     const s = await getStream();
     if ($("#cam").hidden) { s.getTracks().forEach(t => t.stop()); return; }
@@ -117,7 +127,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v11";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v12";
 }
 function stopCamera() {
   clearTimeout(camTimer);

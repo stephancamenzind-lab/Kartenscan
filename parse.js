@@ -70,10 +70,25 @@
   }
 
   // ---------- Hauptfunktion ----------
+  // Umlaute, die die Texterkennung verschluckt hat, für häufige Wörter wiederherstellen
+  const UML_PARTS = [["geschaft", "geschäft"], ["fuhrer", "führer"], ["fuhrung", "führung"], ["prasident", "präsident"], ["verkaufer", "verkäufer"], ["burо", "büro"], ["buro", "büro"], ["ubersetz", "übersetz"], ["unterstutz", "unterstütz"], ["glaubig", "gläubig"], ["arztin", "ärztin"], ["zahnarzt", "zahnarzt"], ["kuche", "küche"], ["schreinerei", "schreinerei"], ["mobel", "möbel"], ["losung", "lösung"], ["beratungsstelle", "beratungsstelle"], ["grunder", "gründer"], ["eigentumer", "eigentümer"], ["inhaberin", "inhaberin"], ["sachbearbeiter", "sachbearbeiter"], ["anwaltin", "anwältin"], ["rechtsanwalt", "rechtsanwalt"], ["treuhander", "treuhänder"], ["gartner", "gärtner"], ["backer", "bäcker"], ["metzgerei", "metzgerei"], ["vermogen", "vermögen"], ["immobilien", "immobilien"], ["strasse", "strasse"], ["platz", "platz"]];
+  const UML_WORDS = { zurich: "Zürich", kusnacht: "Küsnacht", mannedorf: "Männedorf", bulach: "Bülach", dubendorf: "Dübendorf", wadenswil: "Wädenswil", pfaffikon: "Pfäffikon", ruti: "Rüti", munsingen: "Münsingen", koniz: "Köniz", gumligen: "Gümligen", altstatten: "Altstätten", munchenstein: "Münchenstein", munchen: "München", koln: "Köln", dusseldorf: "Düsseldorf", nurnberg: "Nürnberg", osterreich: "Österreich", fur: "für", uber: "über", fuer: "für", grusse: "Grüsse", horgen: "Horgen", walchwil: "Walchwil", hunenberg: "Hünenberg", kussnacht: "Küssnacht", stafa: "Stäfa", zollikerberg: "Zollikerberg", rapperswil: "Rapperswil", wetzikon: "Wetzikon", frauenfeld: "Frauenfeld", schonenwerd: "Schönenwerd", munchwilen: "Münchwilen", gossau: "Gossau", dottikon: "Dottikon", bruttisellen: "Brüttisellen", glattbrugg: "Glattbrugg", nanikon: "Nänikon", fallanden: "Fällanden", wurenlos: "Würenlos", murten: "Murten", thorishaus: "Thörishaus", basel: "Basel", genf: "Genf", neuchatel: "Neuchâtel", geneve: "Genève" };
+  function fixUmlauts(s) {
+    if (!s || /[äöüÄÖÜéèàâç]/.test(s)) return s;
+    return s.replace(/[A-Za-z]{3,}/g, w => {
+      const lw = w.toLowerCase();
+      if (UML_WORDS[lw] && UML_WORDS[lw] !== w) { const r = UML_WORDS[lw]; return w === w.toUpperCase() && w.length > 1 ? r.toUpperCase() : (w[0] === w[0].toLowerCase() ? r.toLowerCase() : r); }
+      let out = lw;
+      for (const [a, b] of UML_PARTS) if (out.includes(a)) out = out.split(a).join(b);
+      if (out === lw) return w;
+      if (w === w.toUpperCase()) return out.toUpperCase();
+      return w[0] === w[0].toUpperCase() ? out.charAt(0).toUpperCase() + out.slice(1) : out;
+    });
+  }
   function parse(front, back) {
     const f = { vorname: "", nachname: "", firma: "", funktion: "", abteilung: "", mobil: "", telefon: "", email: "", web: "", strasse: "", plz: "", ort: "", land: "", fax: "", notiz: "" };
     const allText = [front || "", back || ""].join("\n");
-    let lines = allText.split(/\r?\n/).map(clean).filter(l => l.length >= 2 && /[A-Za-zÀ-ÿ0-9]/.test(l) && (l.replace(/[^A-Za-zÀ-ÿ0-9]/g, "").length / l.length) > 0.45);
+    let lines = allText.split(/\r?\n/).map(clean).map(fixUmlauts).filter(l => l.length >= 2 && /[A-Za-zÀ-ÿ0-9]/.test(l) && (l.replace(/[^A-Za-zÀ-ÿ0-9]/g, "").length / l.length) > 0.45);
     const used = new Set();
 
     // E-Mail
@@ -241,8 +256,15 @@
     }
 
     // Rest in die Notiz (LinkedIn, Slogans, Rückseite)
-    const known = [f.firma, f.vorname + " " + f.nachname, f.funktion].map(x => (x || "").toLowerCase()).filter(x => x.trim());
-    const rest = lines.filter((l, i) => !used.has(i) && l.length >= 3 && !known.some(k => k.includes(tidy(l).toLowerCase())));
+    const fold = x => (x || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9@.]/g, "");
+    const known = [f.firma, f.vorname + " " + f.nachname, f.vorname + f.nachname, f.funktion, f.abteilung, f.strasse, f.plz + " " + f.ort, f.ort, f.email, f.web, f.mobil, f.telefon, f.fax, f.land].map(fold).filter(Boolean);
+    const seenRest = new Set();
+    const rest = lines.filter((l, i) => {
+      if (used.has(i) || l.length < 3) return false;
+      const k = fold(tidy(l)); if (k.length < 3 || seenRest.has(k)) return false;
+      if (known.some(x => x.includes(k) || k.includes(x) && x.length >= 4 && k.length - x.length <= 3)) return false;
+      seenRest.add(k); return true;
+    });
     if (rest.length) f.notiz = (f.notiz ? f.notiz + "\n" : "") + rest.join("\n").slice(0, 600);
     return f;
   }
