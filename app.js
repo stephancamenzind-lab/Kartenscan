@@ -139,7 +139,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v30";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v31";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -471,6 +471,9 @@ async function cropToText(blob, box) {
   let x0 = Math.min(...keep.map(b => b.x0)), y0 = Math.min(...keep.map(b => b.y0)), x1 = Math.max(...keep.map(b => b.x1)), y1 = Math.max(...keep.map(b => b.y1));
   const mx = (x1 - x0) * 0.3, my = (y1 - y0) * 0.2; // rechts fehlen oft schwach erkannte Wortenden
   x0 -= mx * 0.5; y0 -= my; x1 += mx * 1.6; y1 += my * 1.35;
+  // Nur wenige Zeilen sicher erkannt (blasse Schrift)? Ausschnitt mindestens kartenhoch machen, vor allem nach unten
+  const minH = (x1 - x0) * 0.62;
+  if (y1 - y0 < minH) { const add = minH - (y1 - y0); y0 -= add * 0.35; y1 += add * 0.65; }
   if (!box) { // ohne Kartenrand grosszügiger (Zeilen mit schlechter Erkennung)
     const m2 = Math.max(x1 - x0, y1 - y0) * 0.1; x0 -= m2; y0 -= m2; x1 += m2; y1 += m2;
   }
@@ -532,8 +535,13 @@ async function runOcr() {
         const crop = await cropToText(full, card["box_" + side]);
         if (card.ocrToken !== token) return;
         if (crop) {
-          const t2 = await recognize(crop, 1600, false, true);
+          let t2 = await recognize(crop, 1600, false, true);
           if (card.ocrToken !== token) return;
+          if (fieldsIn(t2) < 6) { // Ausschnitt auch mit adaptiver Schwelle lesen (blasse Schrift)
+            const t3 = await recognize(crop, 2000, false, "adapt");
+            if (card.ocrToken !== token) return;
+            if (fieldsIn(t3) > fieldsIn(t2)) t2 = t3;
+          }
           if (fieldsIn(t2) >= fieldsIn(t)) {
             t = t2; card[side] = crop; card["fix_" + side] = true; card.dirty = true;
             $(isF ? "#imgFront" : "#imgBack").src = blobUrl(isF ? "ef" : "eb", crop);

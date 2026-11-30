@@ -243,6 +243,7 @@
       if (emailLocal.length >= 2 && lw.length && emailLocal.toLowerCase().startsWith(lw[0][0]) && emailLocal.toLowerCase().includes(lw[lw.length - 1].replace(/[^a-z]/g, ""))) score += 3;
       if (isFunc(core.join(" "))) { if (score < 4) return; score -= 3; }
       if (core.length === 2) score += 1;
+      if (FIRST.includes(lw[0].replace(/[^a-zà-ÿ]/g, ""))) score += 2; // beginnt mit bekanntem Vornamen
       if (l === l.toUpperCase() && l.length > 3) score -= 0.5;
       score -= i * 0.1;
       if (!best || score > best.score) best = { i, score, words };
@@ -297,7 +298,11 @@
     // Firma ohne Rechtsform: grösste/oberste übrige Zeile oder aus E-Mail-Domain
     if (!f.firma) {
       const i = lines.findIndex((l, i) => !used.has(i) && !/\d|@/.test(l) && l.replace(/[^A-Za-zÀ-ÿ]/g, "").length >= 3 && /[A-Za-zÀ-ÿ]{4,}/.test(l) && l.length <= 40 && l.split(" ").length <= 5);
-      if (i >= 0 && i <= 3) { f.firma = tidy(lines[i]); used.add(i); }
+      // Gibt es eine Firmen-Domain (Web oder E-Mail), muss die Zeile dazu passen; sonst ist es oft Störtext aus Fotos/Logos
+      const domTxt = ((f.web || "").replace(/^www\./, "").split(".")[0] + " " + (emailDomain && !WEBMAIL.test(emailDomain) ? emailDomain.split(".")[0] : "")).toLowerCase().replace(/[^a-z ]/g, "");
+      const fitsDom = l => l.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z]+/).some(w => w.length >= 3 && domTxt.includes(w));
+      const personal = (f.web || "").replace(/^www\./, "").split(".")[0].replace(/-/g, "") === (f.vorname + f.nachname).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z]/g, "") && !!f.nachname;
+      if (i >= 0 && i <= 3 && (!domTxt.trim() && !(f.email && WEBMAIL.test(emailDomain)) || fitsDom(lines[i])) && !personal) { f.firma = tidy(lines[i]); used.add(i); }
       else if (emailDomain && !WEBMAIL.test(emailDomain)) f.firma = emailDomain.split(".")[0].split(/[-_]/).map(cap).join(" ");
     }
 
@@ -336,7 +341,8 @@
       : /^[A-ZÄÖÜ]{4,}$/.test(w) && !LEGAL_FORM.test(w) ? w.charAt(0) + w.slice(1).toLowerCase() : w).join("");
     if (f.firma && GOV.test(f.firma) && f.firma === f.firma.toUpperCase()) f.firma = unCaps(f.firma);
     if (f.funktion) {
-      // "FOUNDER I ENTREPRENEUR": das I ist ein Trennstrich (oben schon ersetzt)
+      // "FOUNDER I ENTREPRENEUR": das I ist ein Trennstrich (oben schon ersetzt); "A - B - C" ebenso
+      if ((f.funktion.match(/\s[-–]\s/g) || []).length >= 1 && f.funktion.split(/\s[-–]\s/).every(x => /[A-Za-zÀ-ÿ]{3,}/.test(x))) f.funktion = f.funktion.split(/\s[-–]\s/).join(" | ");
       if (f.funktion === f.funktion.toUpperCase()) f.funktion = unCaps(f.funktion);
     }
     if (f.abteilung) f.abteilung = f.abteilung.split(", ").map(a => a === a.toUpperCase() ? unCaps(a) : a).join(", ");
