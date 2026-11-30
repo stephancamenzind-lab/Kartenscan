@@ -38,6 +38,19 @@
     return w.join(" ").replace(/[\s,;:=\-]+$/, "").trim();
   }
   function cap(w) { return w ? w.charAt(0).toUpperCase() + w.slice(1).toLowerCase() : w; }
+  // Häufige Vornamen (CH/DE/FR/IT/EN), um "stefanstreit@…" in Vor- und Nachname zu trennen
+  const FIRST = ("adrian alain albert alessandro alex alexander alexandra alfred alice andrea andreas angela anja anna anne annette antoine anton antonio barbara beat beatrice bernhard bettina brigitte bruno carla carlo carmen caroline catherine christian christina christine christoph claudia claudio corinne cornelia daniel daniela david denise dieter dominik doris eduard elena elisabeth emma eric erich erika esther eva fabian fabienne felix franz françois frank franziska fritz gabriel gabriela georg gerhard giovanni giuseppe hans hansjörg hanspeter heidi heinz helen helena hugo isabelle jacques jan jana jean jens johann johannes jonas josef judith julia jürg jürgen karin karl katharina kevin klaus kurt lars laura laurent lea lena lisa luca lucas lukas manuel manuela marc marcel marco maria marie marina mario markus martin martina mathias matthias max michael michel michèle monika nadia nadine natalie nicolas nicole nina oliver pascal patrick paul peter philipp philippe pierre rafael ralph raphael regula reto rené richard rita robert roger roland roman rosa ruth sabine sabrina samuel sandra sara sarah silvia simon simone sonja stefan stefanie stephan stephanie susanne sven thomas tobias ueli urs ursula valentin vera verena walter werner willi yves").split(" ");
+  function splitLocal(lp, words) {
+    lp = lp.toLowerCase().replace(/[^a-zà-ÿ]/g, "");
+    if (lp.length < 6) return null;
+    const plain = x => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+    let best = "";
+    for (const c of FIRST.concat(words.map(w => w.toLowerCase()).filter(w => w.length >= 3))) {
+      const n = plain(c);
+      if (n.length > best.length && plain(lp).startsWith(n) && lp.length - n.length >= 3) best = n;
+    }
+    return best ? [cap(best), cap(lp.slice(best.length))] : null;
+  }
 
   // ---------- Telefon ----------
   function normPhone(raw, defCode) {
@@ -235,6 +248,10 @@
       f.nachname = w.slice(k).join(" ");
     } else if (localParts.length >= 2 && !/^(info|kontakt|contact|office|mail|admin|sales|verkauf|support|hello|hallo)$/.test(localParts[0])) {
       f.vorname = cap(localParts[0]); f.nachname = cap(localParts[localParts.length - 1]);
+    } else if (localParts.length === 1 && !/^(info|kontakt|contact|office|mail|admin|sales|verkauf|support|hello|hallo|team|empfang|reception|buchhaltung)/.test(localParts[0])) {
+      // "stefanstreit@…": Vorname aus Liste oder aus einem erkannten Wort abtrennen
+      const sp = splitLocal(localParts[0], allText.split(/[^A-Za-zÀ-ÿ]+/).filter(w => /^[A-ZÄÖÜ]/.test(w)));
+      if (sp) { f.vorname = sp[0]; f.nachname = sp[1]; }
     }
 
     // Funktion
@@ -246,9 +263,9 @@
 
     // Firma ohne Rechtsform: grösste/oberste übrige Zeile oder aus E-Mail-Domain
     if (!f.firma) {
-      const i = lines.findIndex((l, i) => !used.has(i) && !/\d|@/.test(l) && l.length >= 2 && l.length <= 40 && l.split(" ").length <= 5);
+      const i = lines.findIndex((l, i) => !used.has(i) && !/\d|@/.test(l) && l.replace(/[^A-Za-zÀ-ÿ]/g, "").length >= 3 && l.length <= 40 && l.split(" ").length <= 5);
       if (i >= 0 && i <= 3) { f.firma = tidy(lines[i]); used.add(i); }
-      else if (emailDomain && !WEBMAIL.test(emailDomain)) f.firma = emailDomain.split(".")[0].split("-").map(cap).join("-");
+      else if (emailDomain && !WEBMAIL.test(emailDomain)) f.firma = emailDomain.split(".")[0].split(/[-_]/).map(cap).join(" ");
     }
 
     // Firma mit Web-/E-Mail-Domain abgleichen: "Cura Gr. AG" + cura-group.ch -> "Cura Group AG"
