@@ -44,12 +44,19 @@ function blobUrl(key, blob) { if (!blob) return ""; let u = urls.get(key); if (!
 function nameOf(f) { return [f.vorname, f.nachname].filter(Boolean).join(" ") || f.firma || "Ohne Namen"; }
 function renderList() {
   setTimeout(() => { try { backupHint(); } catch (e) {} }, 0);
-  const q = ($("#q").value || "").toLowerCase().trim();
+  const norm = t => (t || "").toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/ß/g, "ss").replace(/[^a-z0-9@]+/g, " ").trim();
+  const words = norm($("#q").value).split(" ").filter(Boolean);
   const box = $("#cards"); box.textContent = "";
   const n = state.cards.length;
   $("#countBadge").textContent = n + (n === 1 ? " Karte" : " Karten");
   $("#btnXlsx").disabled = $("#btnVcfAll").disabled = $("#btnBackup").disabled = !n;
-  const list = state.cards.filter(c => !q || Object.values(c.f || {}).join(" ").toLowerCase().includes(q));
+  // Jedes Suchwort muss vorkommen; Bindestriche, Punkte, Umlaute und Gross-/Kleinschreibung spielen keine Rolle
+  const list = state.cards.filter(c => {
+    if (!words.length) return true;
+    const f = c.f || {}, phones = [f.mobil, f.telefon, f.fax].filter(Boolean).map(t => t.replace(/^\+41\s?/, "0").replace(/\s/g, ""));
+    const h = norm(Object.values(f).concat(phones).join(" ")), hc = h.replace(/ /g, "");
+    return words.every(w => h.includes(w) || hc.includes(w)) || hc.includes(words.join(""));
+  });
   if (!list.length) {
     const e = document.createElement("div"); e.className = "empty";
     e.textContent = n ? "Keine Karte passt zur Suche." : "Noch keine Karten. Tippe auf «Karte scannen» und halte die Visitenkarte in den Rahmen.";
@@ -132,7 +139,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v21";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v22";
 }
 function stopCamera() {
   clearTimeout(camTimer);
