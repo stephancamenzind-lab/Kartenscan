@@ -139,7 +139,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v29";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v30";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -315,6 +315,14 @@ async function prepForOcr(blob, target = 1600, fix = false) {
   const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, 0, 0, c.width, c.height);
   const img = x.getImageData(0, 0, c.width, c.height), d = img.data, hist = new Uint32Array(256);
   for (let i = 0; i < d.length; i += 4) { const g = (d[i] * 299 + d[i + 1] * 587 + d[i + 2] * 114) / 1000 | 0; d[i] = g; hist[g]++; }
+  if (fix === "adapt") { // blasse, dünne Schrift: jede Stelle mit ihrer Umgebung vergleichen (adaptive Schwelle)
+    adaptiveBinarize(d, c.width, c.height); x.putImageData(img, 0, 0);
+    const a = skewAngle(c); if (Math.abs(a) < 0.02) return c;
+    const sn = Math.abs(Math.sin(a)), cs = Math.cos(a);
+    const r = document.createElement("canvas"); r.width = Math.round(c.width * cs + c.height * sn); r.height = Math.round(c.height * cs + c.width * sn);
+    const g = r.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, r.width, r.height);
+    g.translate(r.width / 2, r.height / 2); g.rotate(-a); g.drawImage(c, -c.width / 2, -c.height / 2); return r;
+  }
   const n = d.length / 4; let lo = 0, hi = 255, acc = 0;
   for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc > n * 0.01) { lo = i; break; } }
   acc = 0; for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc > n * 0.01) { hi = i; break; } }
@@ -332,6 +340,24 @@ async function prepForOcr(blob, target = 1600, fix = false) {
   const g = r.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, r.width, r.height);
   g.translate(r.width / 2, r.height / 2); g.rotate(-ang); g.drawImage(c, -c.width / 2, -c.height / 2);
   return r;
+}
+// Bradley-Schwelle: Pixel ist Schrift, wenn er deutlich dunkler (bzw. bei dunklem Grund heller) als seine Umgebung ist
+function adaptiveBinarize(d, W, H) {
+  const N = W * H, I = new Float64Array((W + 1) * (H + 1)), g = new Uint8Array(N);
+  for (let i = 0; i < N; i++) g[i] = d[i * 4];
+  for (let y = 0; y < H; y++) { let row = 0; for (let x = 0; x < W; x++) { row += g[y * W + x]; I[(y + 1) * (W + 1) + x + 1] = I[y * (W + 1) + x + 1] + row; } }
+  const r = Math.max(8, Math.round(Math.max(W, H) / 40));
+  let darkBg = 0; for (let i = 0; i < N; i += 7) darkBg += g[i] < 100 ? 1 : 0; const inv = darkBg > N / 7 * 0.5;
+  for (let y = 0; y < H; y++) {
+    const y0 = Math.max(0, y - r), y1 = Math.min(H, y + r + 1);
+    for (let x = 0; x < W; x++) {
+      const x0 = Math.max(0, x - r), x1 = Math.min(W, x + r + 1);
+      const sum = I[y1 * (W + 1) + x1] - I[y0 * (W + 1) + x1] - I[y1 * (W + 1) + x0] + I[y0 * (W + 1) + x0];
+      const m = sum / ((x1 - x0) * (y1 - y0)), v = g[y * W + x];
+      const ink = inv ? v > m * 1.08 + 3 : v < m * 0.95 - 1;
+      const o = (y * W + x) * 4; d[o] = d[o + 1] = d[o + 2] = ink ? 0 : 255;
+    }
+  }
 }
 // Schräglage der Schriftzeilen schätzen (Projektionsprofil): Winkel mit den schärfsten Zeilen gewinnt
 function skewAngle(src) {
@@ -494,6 +520,12 @@ async function runOcr() {
       $("#ocrStatus").textContent = isF ? "Lese Vorderseite …" : "Lese Rückseite …";
       let t = await recognize(card[side], 1600, false, card["fix_" + side]);
       if (card.ocrToken !== token) return;
+      if (fieldsIn(t) < 4) { // wenig gefunden: mit adaptiver Schwelle nochmals (blasse Schrift, Fotos auf der Karte)
+        $("#ocrStatus").textContent = "Blasse Schrift, lese genauer …";
+        const t2 = await recognize(card[side], 2600, false, "adapt");
+        if (card.ocrToken !== token) return;
+        if (fieldsIn(t2) > fieldsIn(t)) t = t2;
+      }
       const full = card["full_" + side]; card["full_" + side] = null;
       if (full && fieldsIn(t) < 9) {
         $("#ocrStatus").textContent = "Suche die Karte genauer im Foto …";

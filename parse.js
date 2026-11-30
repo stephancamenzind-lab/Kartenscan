@@ -4,7 +4,7 @@
   "use strict";
 
   const LEGAL = /\b(AG|GmbH|SA|S\.A\.|Sàrl|Sarl|SARL|Sagl|SAGL|SNC|Ltd\.?|LLC|Inc\.?|Corp\.?|KG|OHG|e\.K\.|eG|Co\.|Genossenschaft|Holding|Stiftung|Verein|Treuhand|Group|Gruppe|Partners?|Associates|Consulting|Services|Solutions|Technologies|Systems|Bank|Versicherung|Assurances?|Assicurazioni|Immobilien|Architekten|Anwälte|Rechtsanwälte|Kanzlei|Studio|Atelier|Praxis|Klinik|Hotel|Restaurant|Garage)\b/i;
-  const FUNC = /\b(CEO|CFO|CTO|COO|CMO|CIO|CDO|VR|Verwaltungsrat\w*|Präsident\w*|President|Président\w*|Presidente|Vizepräsident\w*|Vice|Geschäftsführ\w*|Geschäftsleit\w*|Inhaber\w*|Owner|Gründer\w*|Founder|Co-Founder|Cofounder|Gründerin|Fondat\w*|Entrepreneur\w*|Unternehmer\w*|Imprenditor\w*|Mitinhaber\w*|Partner\w*|Associé\w*|Socio|Leiter\w*|Leitung|Head|Teamleit\w*|Bereichsleit\w*|Abteilungsleit\w*|Projektleit\w*|Filialleit\w*|Manager\w*|Managing|Direktor\w*|Director|Directeur|Directrice|Direttore|Direttrice|Berater\w*|Beraterin|Consultant|Conseill\w*|Consulente|Verkauf\w*|Vertrieb\w*|Sales|Vente\w*|Vendite|Marketing|Account|Key|Officer|Executive|Senior|Junior|Assistent\w*|Assistant\w*|Assistente|Sachbearbeit\w*|Spezialist\w*|Specialist|Spécialiste|Specialista|Fachfrau|Fachmann|Fach\w+|Ingenieur\w*|Engineer|Ingénieur\w*|Ingegnere|Architekt\w*|Architect\w*|Architecte|Architetto|Entwickler\w*|Developer|Designer\w*|Treuhänder\w*|Anwalt|Anwältin|Rechtsanwält\w*|Avocat\w*|Avvocato|Notar\w*|Arzt|Ärztin|Médecin|Medico|Agent\w*|Agente|Makler\w*|Broker|Coach|Trainer\w*|Responsable|Responsabile|Chef\w*|Capo|Collaborat\w*|Mitarbeiter\w*|Kundenberat\w*|Kundenbetreu\w*|Analyst\w*|Controller|Buchhalt\w*|Lehrer\w*|Professor\w*|Prof\.|Dr\.|Dipl\.|lic\.|MBA|MSc|BSc|eidg\.)/;
+  const FUNC = /\b(CEO|CFO|CTO|COO|CMO|CIO|CDO|VR|Verwaltungsrat\w*|Präsident\w*|President|Président\w*|Presidente|Vizepräsident\w*|Vice|Geschäftsführ\w*|Geschäftsleit\w*|Inhaber\w*|Owner|Gründer\w*|Founder|Co-Founder|Cofounder|Gründerin|Fondat\w*|Entrepreneur\w*|Unternehmer\w*|Moderator\w*|Journalist\w*|Joumalist\w*|Creator\w*|Redaktor\w*|Redakteur\w*|Reporter\w*|Fotograf\w*|Photograph\w*|Autor\w*|Author|Influencer\w*|Künstler\w*|Texter\w*|Imprenditor\w*|Mitinhaber\w*|Partner\w*|Associé\w*|Socio|Leiter\w*|Leitung|Head|Teamleit\w*|Bereichsleit\w*|Abteilungsleit\w*|Projektleit\w*|Filialleit\w*|Manager\w*|Managing|Direktor\w*|Director|Directeur|Directrice|Direttore|Direttrice|Berater\w*|Beraterin|Consultant|Conseill\w*|Consulente|Verkauf\w*|Vertrieb\w*|Sales|Vente\w*|Vendite|Marketing|Account|Key|Officer|Executive|Senior|Junior|Assistent\w*|Assistant\w*|Assistente|Sachbearbeit\w*|Spezialist\w*|Specialist|Spécialiste|Specialista|Fachfrau|Fachmann|Fach\w+|Ingenieur\w*|Engineer|Ingénieur\w*|Ingegnere|Architekt\w*|Architect\w*|Architecte|Architetto|Entwickler\w*|Developer|Designer\w*|Treuhänder\w*|Anwalt|Anwältin|Rechtsanwält\w*|Avocat\w*|Avvocato|Notar\w*|Arzt|Ärztin|Médecin|Medico|Agent\w*|Agente|Makler\w*|Broker|Coach|Trainer\w*|Responsable|Responsabile|Chef\w*|Capo|Collaborat\w*|Mitarbeiter\w*|Kundenberat\w*|Kundenbetreu\w*|Analyst\w*|Controller|Buchhalt\w*|Lehrer\w*|Professor\w*|Prof\.|Dr\.|Dipl\.|lic\.|MBA|MSc|BSc|eidg\.)/;
   const STREET = /(strasse|straße|str\.|gasse|weg|platz|allee|ring|rain|halde|matte|hof|graben|quai|ufer|steig|stutz|rue|route|chemin|ch\.|avenue|av\.|boulevard|bd\.?|place|impasse|via|viale|piazza|corso|vicolo|largo|street|road|lane|drive|square|postfach|case postale|casella postale|p\.?o\.? box)\b/i;
   // Funktion auch in GROSSSCHRIFT erkennen ("FOUNDER | ENTREPRENEUR")
   const isFunc = l => FUNC.test(l) || FUNC.test(String(l).toLowerCase().replace(/(^|[\s\-\/|])([a-zäöüéè])/g, (m, a, b) => a + b.toUpperCase()));
@@ -20,7 +20,7 @@
   const COUNTRY_WORDS = [[/\b(Schweiz|Switzerland|Suisse|Svizzera|Swiss)\b/i, "Schweiz"], [/\b(Deutschland|Germany|Allemagne|Germania)\b/i, "Deutschland"], [/\b(Österreich|Austria|Autriche)\b/i, "Österreich"], [/\b(Liechtenstein)\b/i, "Liechtenstein"], [/\b(Frankreich|France|Francia)\b/i, "Frankreich"], [/\b(Italien|Italy|Italie|Italia)\b/i, "Italien"]];
 
   function clean(s) {
-    s = s.replace(/([A-Za-zÀ-ÿ])\s+[|¦]\s+(?=[A-Za-zÀ-ÿ])/g, "$1 / ").replace(/[|•·●▪■◆►»«“”„"\\_~^`{}\[\]<>¦©®™]/g, " ").replace(/\s{2,}/g, " ").trim();
+    s = s.replace(/\b([Jj])oumal/g, "$1ournal").replace(/([A-Za-zÀ-ÿ])\s*[|¦·•●]\s*(?=[A-Za-zÀ-ÿ])/g, "$1 / ").replace(/[|•·●▪■◆►»«“”„"\\_~^`{}\[\]<>¦©®™]/g, " ").replace(/\s{2,}/g, " ").trim();
     // Logo- und Störzeichen am Anfang/Ende entfernen (z. B. "x \\ Cura Group", "= Muster AG")
     let prev;
     do {
@@ -278,6 +278,15 @@
       f.vorname = cap(localParts[0]); f.nachname = localParts.slice(1).map(cap).join(" ");
     }
 
+    // Umlaut aus der E-Mail zurückholen: "Schaublin" + anjaschaeublin@ -> "Schäublin"
+    if (emailLocal) {
+      const el = emailLocal.toLowerCase(), tr = w => w.toLowerCase().replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue");
+      const fixU = w => { if (!w || w.length < 3 || el.includes(tr(w))) return w;
+        for (let i = 0; i < w.length; i++) { const U = { a: "ä", o: "ö", u: "ü", A: "Ä", O: "Ö", U: "Ü" }[w[i]]; if (!U) continue; const v = w.slice(0, i) + U + w.slice(i + 1); if (el.includes(tr(v))) return v; }
+        return w; };
+      f.vorname = f.vorname.split(" ").map(fixU).join(" "); f.nachname = f.nachname.split(" ").map(fixU).join(" ");
+    }
+
     // Funktion
     const funcIdx = lines.findIndex((l, i) => !used.has(i) && isFunc(l) && !/@/.test(l) && l.length <= 70);
     if (funcIdx >= 0) {
@@ -287,7 +296,7 @@
 
     // Firma ohne Rechtsform: grösste/oberste übrige Zeile oder aus E-Mail-Domain
     if (!f.firma) {
-      const i = lines.findIndex((l, i) => !used.has(i) && !/\d|@/.test(l) && l.replace(/[^A-Za-zÀ-ÿ]/g, "").length >= 3 && l.length <= 40 && l.split(" ").length <= 5);
+      const i = lines.findIndex((l, i) => !used.has(i) && !/\d|@/.test(l) && l.replace(/[^A-Za-zÀ-ÿ]/g, "").length >= 3 && /[A-Za-zÀ-ÿ]{4,}/.test(l) && l.length <= 40 && l.split(" ").length <= 5);
       if (i >= 0 && i <= 3) { f.firma = tidy(lines[i]); used.add(i); }
       else if (emailDomain && !WEBMAIL.test(emailDomain)) f.firma = emailDomain.split(".")[0].split(/[-_]/).map(cap).join(" ");
     }
@@ -315,6 +324,7 @@
     const seenRest = new Set();
     const rest = lines.filter((l, i) => {
       if (used.has(i) || l.length < 3) return false;
+      if (!/[A-Za-zÀ-ÿ]{4,}|\d{3,}|@/.test(l)) return false; // Störtext wie "Rad, rod"
       const k = fold(tidy(l)); if (k.length < 3 || seenRest.has(k)) return false;
       if (known.some(x => x.includes(k) || k.includes(x) && x.length >= 4 && k.length - x.length <= 3)) return false;
       seenRest.add(k); return true;
