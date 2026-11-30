@@ -139,7 +139,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v24";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v25";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -668,9 +668,13 @@ $("#btnXlsx").addEventListener("click", async () => {
     ws["!autofilter"] = { ref: ws["!ref"] };
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Visitenkarten");
     const data = XLSX.write(wb, { type: "array", bookType: "xlsx" });
-    download(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "Visitenkarten_" + stamp() + ".xlsx");
-    setStatus("#homeStatus", "Excel-Datei mit " + rows.length + (rows.length === 1 ? " Karte" : " Karten") + " heruntergeladen (Ordner «Downloads»).", "ok");
-  } catch (e) { setStatus("#homeStatus", "Excel-Export hat nicht geklappt.", "err"); }
+    const blob = new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), name = "Visitenkarten_" + stamp() + ".xlsx";
+    download(blob, name);
+    setStatus("#homeStatus", "Excel-Datei mit " + rows.length + (rows.length === 1 ? " Karte" : " Karten") + " heruntergeladen (Ordner «Downloads»). Nichts gekommen? ", "ok");
+    // Ersatz-Link: ein echter Klick darauf lädt immer herunter, auch wenn der Browser den automatischen Download blockiert
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.textContent = "Hier klicken zum Herunterladen";
+    $("#homeStatus").appendChild(a);
+  } catch (e) { console.error(e); setStatus("#homeStatus", "Excel-Export hat nicht geklappt (" + (e && e.message || e) + "). Tippe unten auf «Neueste Version laden» und versuche es nochmals.", "err"); }
 });
 
 /* ================= Sicherung ================= */
