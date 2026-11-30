@@ -139,7 +139,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v27";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v28";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -585,7 +585,7 @@ $("#btnDel").addEventListener("click", () => { $("#delConfirm").hidden = false; 
 $("#btnDelNo").addEventListener("click", () => { $("#delConfirm").hidden = true; $("#btnDel").hidden = false; });
 $("#btnDelYes").addEventListener("click", async () => {
   if (window.KSDrive) KSDrive.ensureToken();
-  try { await dbDel(state.cur.id); await loadCards(); if (window.KSDrive) KSDrive.changed(); setStatus("#homeStatus", "Karte gelöscht.", "ok"); show("home"); }
+  try { await dbDel(state.cur.id); markDeleted([state.cur.id]); await loadCards(); if (window.KSDrive) KSDrive.changed(); setStatus("#homeStatus", "Karte gelöscht.", "ok"); show("home"); }
   catch (e) { setStatus("#editStatus", "Löschen hat nicht geklappt.", "err"); }
 });
 
@@ -683,18 +683,34 @@ $("#btnXlsx").addEventListener("click", async () => {
 /* ================= Sicherung ================= */
 const toDataUrl = b => b ? new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(b); }) : Promise.resolve(null);
 const fromDataUrl = async d => d ? (await fetch(d)).blob() : null;
-async function buildBackup() {
+// Gelöschte Karten merken (id -> Zeitpunkt), damit die Löschung über Google Drive auf andere Geräte kommt
+function getDeleted() { try { return JSON.parse(localStorage.getItem("ks-deleted") || "{}") || {}; } catch (e) { return {}; } }
+function setDeleted(d) { try { localStorage.setItem("ks-deleted", JSON.stringify(d)); } catch (e) {} }
+function markDeleted(ids, ts) { const d = getDeleted(), t = ts || Date.now(); ids.forEach(id => { if (!d[id] || d[id] < t) d[id] = t; }); setDeleted(d); }
+async function buildBackup(extraDeleted) {
   const out = [];
   for (const c of state.cards) out.push({ ...c, front: await toDataUrl(c.front), back: await toDataUrl(c.back), thumb: await toDataUrl(c.thumb) });
-  return { app: "kartenscan", version: 1, saved: Date.now(), cards: out };
+  return { app: "kartenscan", version: 2, saved: Date.now(), cards: out, deleted: { ...getDeleted(), ...(extraDeleted || {}) } };
 }
+// Zusammenführen: neuere Fassung jeder Karte gewinnt, Löschungen werden übernommen. Gibt Anzahl neu/geändert und gelöscht zurück.
 async function restoreBackup(j) {
   if (!j || j.app !== "kartenscan" || !Array.isArray(j.cards)) throw new Error("format");
-  const have = new Map(state.cards.map(c => [c.id, c.updated || 0])); let n = 0;
-  for (const c of j.cards) { if (!c.id || (have.get(c.id) || 0) > (c.updated || 0)) continue; await dbPut({ ...c, front: await fromDataUrl(c.front), back: await fromDataUrl(c.back), thumb: await fromDataUrl(c.thumb) }); n++; }
-  await loadCards(); return n;
+  const remoteDel = j.deleted || {}, localDel = getDeleted();
+  const have = new Map(state.cards.map(c => [c.id, c.updated || 0])); let n = 0, gone = 0;
+  for (const [id, ts] of Object.entries(remoteDel)) {
+    if (have.has(id) && have.get(id) <= ts) { await dbDel(id); have.delete(id); gone++; }
+  }
+  for (const [id, ts] of Object.entries(remoteDel)) if (!localDel[id] || localDel[id] < ts) localDel[id] = ts;
+  setDeleted(localDel);
+  const del = getDeleted();
+  for (const c of j.cards) {
+    if (!c.id || (del[c.id] && del[c.id] >= (c.updated || 0))) continue;
+    if (have.has(c.id) && have.get(c.id) >= (c.updated || 0)) continue;
+    await dbPut({ ...c, front: await fromDataUrl(c.front), back: await fromDataUrl(c.back), thumb: await fromDataUrl(c.thumb) }); n++;
+  }
+  await loadCards(); return { n, gone };
 }
-window.KS = { buildBackup, restoreBackup, setStatus, fmtDate, count: () => state.cards.length };
+window.KS = { buildBackup, restoreBackup, setStatus, fmtDate, count: () => state.cards.length, ids: () => state.cards.map(c => c.id) };
 $("#btnBackup").addEventListener("click", async () => {
   setStatus("#homeStatus", "Sicherung wird erstellt …");
   const out = [];
@@ -727,7 +743,9 @@ $("#inRestore").addEventListener("change", async e => {
   try {
     const j = JSON.parse(await f.text()); if (!j || j.app !== "kartenscan" || !Array.isArray(j.cards)) throw new Error("format");
     let n = 0;
-    for (const c of j.cards) { if (!c.id) continue; await dbPut({ ...c, front: await fromDataUrl(c.front), back: await fromDataUrl(c.back), thumb: await fromDataUrl(c.thumb) }); n++; }
+    const del = getDeleted();
+    for (const c of j.cards) { if (!c.id) continue; delete del[c.id]; await dbPut({ ...c, front: await fromDataUrl(c.front), back: await fromDataUrl(c.back), thumb: await fromDataUrl(c.thumb) }); n++; }
+    setDeleted(del); if (window.KSDrive) KSDrive.changed();
     await loadCards(); setStatus("#homeStatus", n + " Karten aus der Sicherung geladen.", "ok");
   } catch (err) { setStatus("#homeStatus", "Diese Datei ist keine Kartenscan-Sicherung.", "err"); }
 });

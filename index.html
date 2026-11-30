@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=27">
+<link rel="stylesheet" href="style.css?v=28">
 </head>
 <body>
 
@@ -48,6 +48,8 @@
         <a class="btn" id="driveOpen" href="https://drive.google.com/" target="_blank" rel="noopener" hidden>Ordner in Drive öffnen</a>
         <button class="ghost" id="driveOff" hidden>Trennen</button>
       </div>
+      <div class="row"><button class="ghost sm" id="driveReplace" hidden>Drive mit diesem Gerät ersetzen …</button></div>
+      <div class="confirm" id="driveReplaceAsk" hidden>Google Drive bekommt genau den Stand dieses Geräts. Karten, die hier fehlen, werden beim nächsten Abgleich auch auf den anderen Geräten gelöscht. <button class="danger" id="driveReplaceYes">Ja, ersetzen</button><button class="ghost" id="driveReplaceNo">Abbrechen</button></div>
       <div class="status" id="driveStatus" role="status"></div>
     </div>
     <h2>Sprachen der Karten</h2>
@@ -69,7 +71,7 @@
     <div class="status" id="homeStatus" role="status"></div>
     <p class="note" id="installHint"></p>
     <button id="btnInstall" hidden>Als App installieren</button>
-    <div class="row"><span class="note">Version 27</span><button class="ghost sm" id="btnRefresh">Neueste Version laden</button></div>
+    <div class="row"><span class="note">Version 28</span><button class="ghost sm" id="btnRefresh">Neueste Version laden</button></div>
   </section>
 </main>
 
@@ -152,9 +154,9 @@
 </section>
 
 <script src="vendor/tesseract/tesseract.min.js"></script>
-<script src="parse.js?v=27"></script>
-<script src="config.js?v=27"></script>
-<script src="app.js?v=27"></script>
-<script src="drive.js?v=27"></script>
+<script src="parse.js?v=28"></script>
+<script src="config.js?v=28"></script>
+<script src="app.js?v=28"></script>
+<script src="drive.js?v=28"></script>
 </body>
 </html>

@@ -8,7 +8,7 @@ const LS = {
   get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
   set(k, v) { try { v == null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} },
 };
-let token = null, tokenExp = 0, tokenClient = null, gisP = null, pending = false, timer = null, busy = false, waiters = [];
+let lastMerge = null, replaceNext = false, token = null, tokenExp = 0, tokenClient = null, gisP = null, pending = false, timer = null, busy = false, waiters = [];
 
 const clientId = () => (window.KS_GOOGLE_CLIENT_ID || LS.get("ks-gClient") || "").trim();
 const connected = () => LS.get("ks-gOn") === "1" && !!clientId();
@@ -69,12 +69,32 @@ async function folderId() {
   if (!id) id = (await api("/drive/v3/files?fields=id", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: FOLDER_NAME, mimeType: "application/vnd.google-apps.folder" }) })).id;
   LS.set("ks-gFolder", id); return id;
 }
-async function upload() {
-  const data = JSON.stringify(await KS.buildBackup());
+async function download(id) {
+  const r = await fetch("https://www.googleapis.com/drive/v3/files/" + id + "?alt=media", { headers: { Authorization: "Bearer " + token } });
+  if (r.status === 401) { token = null; throw Object.assign(new Error("auth"), { code: 401 }); }
+  if (!r.ok) throw Object.assign(new Error("http " + r.status), { code: r.status });
+  return r.json();
+}
+// replace = true: Drive wird mit dem Stand dieses Geräts ersetzt; Karten, die hier fehlen, gelten überall als gelöscht
+async function upload(replace) {
   const folder = await folderId();
   let id = LS.get("ks-gFile");
   if (id) { try { const f = await api("/drive/v3/files/" + id + "?fields=id,trashed"); if (f.trashed) id = null; } catch (e) { if (e.code === 401) throw e; id = null; } }
   if (!id) id = await findId(FILE_NAME, null, folder);
+  let extra = null;
+  if (id) {
+    let remote = null;
+    try { remote = await download(id); } catch (e) { if (e.code === 401) throw e; }
+    if (remote && remote.app === "kartenscan") {
+      if (replace) {
+        const here = new Set(KS.ids()), now = Date.now(); extra = {};
+        (remote.cards || []).forEach(c => { if (c.id && !here.has(c.id)) extra[c.id] = now; });
+      } else {
+        lastMerge = await KS.restoreBackup(remote); // erst zusammenführen (auch Löschungen von anderen Geräten)
+      }
+    }
+  }
+  const data = JSON.stringify(await KS.buildBackup(extra));
   const boundary = "ks" + Math.random().toString(36).slice(2);
   const meta = id ? {} : { name: FILE_NAME, parents: [folder], mimeType: "application/json" };
   const body = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify(meta) + "\r\n--" + boundary + "\r\nContent-Type: application/json\r\n\r\n" + data + "\r\n--" + boundary + "--";
@@ -91,7 +111,12 @@ async function run() {
   if (!connected()) return;
   if (!valid()) { pending = true; render(); return; }
   busy = true; st("Sichere in Google Drive …");
-  try { await upload(); pending = false; LS.set("ks-gPending", null); st("In Google Drive gesichert (" + KS.count() + " Karten).", "ok"); }
+  const rep = replaceNext; replaceNext = false; lastMerge = null;
+  try {
+    await upload(rep); pending = false; LS.set("ks-gPending", null);
+    const m = lastMerge, extra = m && (m.n || m.gone) ? " Von anderen Geräten übernommen: " + m.n + " neu oder geändert, " + m.gone + " gelöscht." : "";
+    st((rep ? "Google Drive hat jetzt den Stand dieses Geräts (" : "In Google Drive gesichert (") + KS.count() + " Karten)." + extra, "ok");
+  }
   catch (e) { pending = true; LS.set("ks-gPending", "1"); st(e.code === 401 ? "Anmeldung abgelaufen. Tippe auf «Jetzt sichern»." : "Sicherung fehlgeschlagen (" + (e.code || "offline") + "). Ich versuche es beim nächsten Speichern wieder.", "warn"); }
   finally { busy = false; render(); }
 }
@@ -102,7 +127,7 @@ function render() {
   const on = connected(), last = +LS.get("ks-gLast") || 0;
   $("#driveSetup").hidden = !!window.KS_GOOGLE_CLIENT_ID || on;
   $("#driveClient").value = LS.get("ks-gClient") || "";
-  $("#driveConnect").hidden = on; $("#driveNow").hidden = $("#driveRestore").hidden = $("#driveOff").hidden = !on;
+  $("#driveConnect").hidden = on; $("#driveNow").hidden = $("#driveRestore").hidden = $("#driveOff").hidden = $("#driveReplace").hidden = !on;
   const user = LS.get("ks-gUser"), folder = LS.get("ks-gFolder");
   $("#driveOpen").hidden = !(on && folder);
   if (folder) $("#driveOpen").href = "https://drive.google.com/drive/folders/" + encodeURIComponent(folder);
@@ -134,15 +159,21 @@ $("#driveRestore").addEventListener("click", async () => {
       const folder = await folderId();
       const id = LS.get("ks-gFile") || await findId(FILE_NAME, null, folder);
       if (!id) { st("In Drive gibt es noch keine Sicherung.", "warn"); return; }
-      const r = await fetch("https://www.googleapis.com/drive/v3/files/" + id + "?alt=media", { headers: { Authorization: "Bearer " + token } });
-      if (!r.ok) throw new Error(r.status);
-      const n = await KS.restoreBackup(await r.json());
+      const m = await KS.restoreBackup(await download(id));
       await account(); render();
-      st(n + " Karten aus Google Drive übernommen.", "ok");
+      st("Aus Google Drive übernommen: " + m.n + " Karten neu oder geändert" + (m.gone ? ", " + m.gone + " gelöscht" : "") + ". Jetzt " + KS.count() + " Karten.", "ok");
     } catch (e) { st("Laden aus Drive hat nicht geklappt.", "err"); }
   };
   if (!tokenClient) { try { await loadGis(); initClient(); } catch (e) { return; } }
   if (valid()) go(); else { waiters.push(ok => ok && go()); tokenClient.requestAccessToken({ prompt: "" }); }
+});
+$("#driveReplace").addEventListener("click", () => { $("#driveReplaceAsk").hidden = false; });
+$("#driveReplaceNo").addEventListener("click", () => { $("#driveReplaceAsk").hidden = true; });
+$("#driveReplaceYes").addEventListener("click", async () => {
+  $("#driveReplaceAsk").hidden = true;
+  if (!tokenClient) { try { await loadGis(); initClient(); } catch (e) { st("Google-Anmeldung konnte nicht geladen werden.", "err"); return; } }
+  pending = true; replaceNext = true;
+  if (valid()) run(); else { waiters.push(ok => ok && run()); tokenClient.requestAccessToken({ prompt: "" }); }
 });
 $("#driveOff").addEventListener("click", () => {
   if (token && window.google) try { google.accounts.oauth2.revoke(token, () => {}); } catch (e) {}
