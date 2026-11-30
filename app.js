@@ -132,7 +132,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v15";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v16";
 }
 function stopCamera() {
   clearTimeout(camTimer);

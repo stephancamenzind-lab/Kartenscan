@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=15">
+<link rel="stylesheet" href="style.css?v=16">
 </head>
 <body>
 
@@ -45,6 +45,7 @@
         <button class="primary" id="driveConnect">Mit Google verbinden</button>
         <button id="driveNow" hidden>Jetzt sichern</button>
         <button id="driveRestore" hidden>Aus Drive laden</button>
+        <a class="btn" id="driveOpen" href="https://drive.google.com/" target="_blank" rel="noopener" hidden>Ordner in Drive öffnen</a>
         <button class="ghost" id="driveOff" hidden>Trennen</button>
       </div>
       <div class="status" id="driveStatus" role="status"></div>
@@ -68,7 +69,7 @@
     <div class="status" id="homeStatus" role="status"></div>
     <p class="note" id="installHint"></p>
     <button id="btnInstall" hidden>Als App installieren</button>
-    <div class="row"><span class="note">Version 15</span><button class="ghost sm" id="btnRefresh">Neueste Version laden</button></div>
+    <div class="row"><span class="note">Version 16</span><button class="ghost sm" id="btnRefresh">Neueste Version laden</button></div>
   </section>
 </main>
 
@@ -151,9 +152,9 @@
 </section>
 
 <script src="vendor/tesseract/tesseract.min.js"></script>
-<script src="parse.js?v=15"></script>
-<script src="config.js?v=15"></script>
-<script src="app.js?v=15"></script>
-<script src="drive.js?v=15"></script>
+<script src="parse.js?v=16"></script>
+<script src="config.js?v=16"></script>
+<script src="app.js?v=16"></script>
+<script src="drive.js?v=16"></script>
 </body>
 </html>

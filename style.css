@@ -104,3 +104,4 @@ button:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-
 .langs label{display:inline-flex;align-items:center;gap:6px;padding:8px 12px;border:1px solid var(--line);border-radius:99px;background:var(--surface);font-size:.92rem}
 .langs input{accent-color:var(--accent);width:18px;height:18px;margin:0}
 .warnnote{color:var(--warn)}
+a.btn{text-decoration:none}

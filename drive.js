@@ -80,6 +80,11 @@ async function upload() {
   const body = "--" + boundary + "\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n" + JSON.stringify(meta) + "\r\n--" + boundary + "\r\nContent-Type: application/json\r\n\r\n" + data + "\r\n--" + boundary + "--";
   const r = await api("/upload/drive/v3/files" + (id ? "/" + id : "") + "?uploadType=multipart&fields=id", { method: id ? "PATCH" : "POST", headers: { "Content-Type": "multipart/related; boundary=" + boundary }, body });
   LS.set("ks-gFile", r.id); LS.set("ks-gLast", String(Date.now()));
+  await account();
+}
+// Welches Google-Konto? (about.get braucht keinen zusätzlichen Scope)
+async function account() {
+  try { const a = await api("/drive/v3/about?fields=user(emailAddress,displayName)"); if (a && a.user) LS.set("ks-gUser", a.user.emailAddress || a.user.displayName || ""); } catch (e) { if (e.code === 401) throw e; }
 }
 async function run() {
   if (busy) { schedule(2000); return; }
@@ -98,8 +103,11 @@ function render() {
   $("#driveSetup").hidden = !!window.KS_GOOGLE_CLIENT_ID || on;
   $("#driveClient").value = LS.get("ks-gClient") || "";
   $("#driveConnect").hidden = on; $("#driveNow").hidden = $("#driveRestore").hidden = $("#driveOff").hidden = !on;
+  const user = LS.get("ks-gUser"), folder = LS.get("ks-gFolder");
+  $("#driveOpen").hidden = !(on && folder);
+  if (folder) $("#driveOpen").href = "https://drive.google.com/drive/folders/" + encodeURIComponent(folder);
   $("#driveInfo").textContent = on
-    ? "Automatische Sicherung ist an (Ordner «Kartenscan» in deinem Drive)." + (last ? " Zuletzt: " + KS.fmtDate.format(new Date(last)) + " " + new Date(last).toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + "." : "") + (pending || LS.get("ks-gPending") ? " Änderungen warten auf die Sicherung." : "")
+    ? "Automatische Sicherung ist an (Ordner «Kartenscan» in «Meine Ablage»" + (user ? " von " + user : "") + ")." + (last ? " Zuletzt: " + KS.fmtDate.format(new Date(last)) + " " + new Date(last).toLocaleTimeString("de-CH", { hour: "2-digit", minute: "2-digit" }) + "." : "") + (pending || LS.get("ks-gPending") ? " Änderungen warten auf die Sicherung." : "")
     : "Automatische Sicherung nach jedem Speichern in deinen Google Drive (Ordner «Kartenscan»).";
 }
 
@@ -129,6 +137,7 @@ $("#driveRestore").addEventListener("click", async () => {
       const r = await fetch("https://www.googleapis.com/drive/v3/files/" + id + "?alt=media", { headers: { Authorization: "Bearer " + token } });
       if (!r.ok) throw new Error(r.status);
       const n = await KS.restoreBackup(await r.json());
+      await account(); render();
       st(n + " Karten aus Google Drive übernommen.", "ok");
     } catch (e) { st("Laden aus Drive hat nicht geklappt.", "err"); }
   };
@@ -137,7 +146,7 @@ $("#driveRestore").addEventListener("click", async () => {
 });
 $("#driveOff").addEventListener("click", () => {
   if (token && window.google) try { google.accounts.oauth2.revoke(token, () => {}); } catch (e) {}
-  token = null; LS.set("ks-gOn", null); render(); st("Google Drive getrennt. Die Sicherung in Drive bleibt bestehen.");
+  token = null; LS.set("ks-gOn", null); LS.set("ks-gUser", null); LS.set("ks-gFolder", null); LS.set("ks-gFile", null); render(); st("Google Drive getrennt. Die Sicherung in Drive bleibt bestehen.");
 });
 
 window.KSDrive = { changed, ensureToken: () => { if (connected()) ensureToken(false); } };
