@@ -223,6 +223,23 @@
       else if (emailDomain && !WEBMAIL.test(emailDomain)) f.firma = emailDomain.split(".")[0].split("-").map(cap).join("-");
     }
 
+    // Firma mit Web-/E-Mail-Domain abgleichen: "Cura Gr. AG" + cura-group.ch -> "Cura Group AG"
+    const dom = (f.web || "").replace(/^www\./, "").split(".")[0] || (emailDomain && !WEBMAIL.test(emailDomain) ? emailDomain.split(".")[0] : "");
+    if (f.firma && dom) {
+      const toks = dom.split(/[-_]/).filter(t => t.length >= 3);
+      const lev = (a, b) => { const m = a.length, n = b.length, d = Array.from({ length: m + 1 }, (_, i) => [i]); for (let j = 1; j <= n; j++) d[0][j] = j; for (let i = 1; i <= m; i++) for (let j = 1; j <= n; j++) d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); return d[m][n]; };
+      f.firma = f.firma.split(/\s+/).map(w => {
+        const core = w.replace(/[^A-Za-zÀ-ÿ]/g, "").toLowerCase(); if (core.length < 2 || LEGAL_FORM.test(w)) return w;
+        for (const t of toks) {
+          if (core === t) return w;
+          if ((t.startsWith(core) && core.length >= 2 && /\.$/.test(w)) || (core.length >= 3 && lev(core, t) <= Math.max(1, Math.floor(t.length / 4)))) {
+            return w === w.toUpperCase() ? t.toUpperCase() : t.charAt(0).toUpperCase() + t.slice(1);
+          }
+        }
+        return w;
+      }).join(" ");
+    }
+
     // Rest in die Notiz (LinkedIn, Slogans, Rückseite)
     const known = [f.firma, f.vorname + " " + f.nachname, f.funktion].map(x => (x || "").toLowerCase()).filter(x => x.trim());
     const rest = lines.filter((l, i) => !used.has(i) && l.length >= 3 && !known.some(k => k.includes(tidy(l).toLowerCase())));
