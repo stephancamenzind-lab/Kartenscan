@@ -222,7 +222,9 @@
     if (firmaIdx >= 0) { f.firma = tidy(lines[firmaIdx]); used.add(firmaIdx); }
 
     // Name
-    const localParts = emailLocal.toLowerCase().split(/[._\-]/).filter(x => x.length >= 2);
+    const localParts = emailLocal.toLowerCase().split(/[._\-]/).filter(x => x.length >= 2 && !/^(work|job|office|business|biz|private|privat|priv|mail|email|kontakt|contact|info|pro|official|\d+)$/.test(x));
+    // Einzelne Störbuchstaben am Zeilenanfang/-ende weg ("ANJA SCHAUBLIN N", "SY anja…")
+    lines = lines.map(l => /@|\d/.test(l) ? l : l.replace(/^([A-Za-zÀ-ÿ]{1,2}\s+)(?=[A-ZÄÖÜ][A-Za-zÀ-ÿ]{2,}\s+[A-ZÄÖÜ])/, "").replace(/\s+[A-Za-zÀ-ÿ]$/, ""));
     let best = null;
     lines.forEach((l, i) => {
       if (used.has(i) || /\d|@|\//.test(l)) return;
@@ -337,11 +339,16 @@
     const rest = lines.filter((l, i) => {
       if (used.has(i) || l.length < 3) return false;
       if (!/[A-Za-zÀ-ÿ]{4,}|\d{3,}|@/.test(l)) return false; // Störtext wie "Rad, rod"
+      if (!/[a-zäöüéèà]/.test(l) && l.split(/\s+/).length <= 2 && !/\d{3,}|@/.test(l)) return false; // "CREAN", "ARTE 4" aus Fotos
       const k = fold(tidy(l)); if (k.length < 3 || seenRest.has(k)) return false;
       if (known.some(x => x.includes(k) || k.includes(x) && x.length >= 4 && k.length - x.length <= 3)) return false;
       seenRest.add(k); return true;
     });
     if (rest.length) f.notiz = (f.notiz ? f.notiz + "\n" : "") + rest.join("\n").slice(0, 600);
+    // Social-Media-Handle (@name ohne Domain) in die Notiz
+    const handles = [...new Set((allText.match(/(?:^|[\s(])@([A-Za-z0-9_.]{3,30})(?![A-Za-z0-9_.]*@)(?!\.[a-z]{2,}\b)/g) || []).map(h => "@" + h.replace(/^[\s(]*@/, "")))]
+      .filter(h => !(f.email || "").includes(h.slice(1) + ".") && !/\.(ch|com|de|net|org)$/i.test(h));
+    if (handles.length) f.notiz = (f.notiz ? f.notiz + "\n" : "") + "Social Media: " + handles.join(", ");
     // GROSSSCHRIFT in Firma/Abteilung lesbar machen ("KANTON AARGAU" -> "Kanton Aargau"), Rechtsformen bleiben
     const unCaps = t => t.split(/(\s+|,\s*)/).map(w => /[a-zäöü]/.test(w) ? w
       : /^(UND|FÜR|FUER|DER|DES|DIE|ET|POUR|DE|DI|PER)$/.test(w) ? w.toLowerCase()
