@@ -99,6 +99,19 @@
     const emailDomain = f.email ? f.email.split("@")[1] : "";
     const emailLocal = f.email ? f.email.split("@")[0] : "";
 
+    // Web-Adressen reparieren, die die Erkennung verstümmelt hat: "WWw.cura-group, ch 3 BS" -> "www.cura-group.ch"
+    const TLD = "ch|com|de|li|at|fr|it|net|org|swiss|eu|io|info|biz|co|app|shop|online";
+    lines = lines.map(l => {
+      if (/@/.test(l)) return l;
+      let m = l.match(new RegExp("\\b(?:https?\\s*[:;]\\s*/+\\s*)?[wW]{2,3}\\s*[.,]\\s*([A-Za-z0-9][A-Za-z0-9\\-]*(?:\\s*[.,]\\s*[A-Za-z0-9\\-]+)*?)\\s*[.,]\\s*(" + TLD + ")\\b", "i"));
+      if (m) {
+        const rest = l.slice(m.index + m[0].length).trim();
+        return (l.slice(0, m.index) + " www." + m[1].replace(/\s*[.,]\s*/g, ".").toLowerCase() + "." + m[2].toLowerCase() + (rest.replace(/[^A-Za-zÀ-ÿ0-9]/g, "").length > 4 ? " " + rest : "")).trim();
+      }
+      m = l.match(new RegExp("^([A-Za-z0-9][A-Za-z0-9\\-]{2,})\\s*,\\s*(" + TLD + ")\\b", "i"));
+      if (m) return (m[1] + "." + m[2]).toLowerCase();
+      return l;
+    });
     // Web
     for (let i = 0; i < lines.length; i++) {
       const l = lines[i];
