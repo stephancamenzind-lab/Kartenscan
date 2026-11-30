@@ -132,7 +132,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v20";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v21";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -301,7 +301,7 @@ function rotateCanvas(src, deg) {
   return c;
 }
 // Für die Texterkennung: Graustufen, Kontrast strecken, Grösse ~2000px
-async function prepForOcr(blob, target = 1600) {
+async function prepForOcr(blob, target = 1600, fix = false) {
   const bmp = await loadBitmap(blob);
   const s = Math.min(3, target / Math.max(bmp.width, bmp.height));
   const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
@@ -312,9 +312,38 @@ async function prepForOcr(blob, target = 1600) {
   for (let i = 0; i < 256; i++) { acc += hist[i]; if (acc > n * 0.01) { lo = i; break; } }
   acc = 0; for (let i = 255; i >= 0; i--) { acc += hist[i]; if (acc > n * 0.01) { hi = i; break; } }
   const k = 255 / Math.max(1, hi - lo);
-  for (let i = 0; i < d.length; i += 4) { const g = Math.max(0, Math.min(255, (d[i] - lo) * k)); d[i] = d[i + 1] = d[i + 2] = g; }
+  // Dunkler Grund (helle Schrift): umkehren
+  let below = 0; for (let i = 0; i <= Math.min(255, lo + 110 / k); i++) below += hist[i];
+  const inv = fix && below > n * 0.5;
+  for (let i = 0; i < d.length; i += 4) { let g = Math.max(0, Math.min(255, (d[i] - lo) * k)); if (inv) g = 255 - g; d[i] = d[i + 1] = d[i + 2] = g; }
   x.putImageData(img, 0, 0);
-  return c;
+  const ang = fix ? skewAngle(c) : 0;
+  if (Math.abs(ang) < 0.02) return c;
+  // Schräg fotografiert: gerade drehen
+  const sn = Math.abs(Math.sin(ang)), cs = Math.cos(ang);
+  const r = document.createElement("canvas"); r.width = Math.round(c.width * cs + c.height * sn); r.height = Math.round(c.height * cs + c.width * sn);
+  const g = r.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, r.width, r.height);
+  g.translate(r.width / 2, r.height / 2); g.rotate(-ang); g.drawImage(c, -c.width / 2, -c.height / 2);
+  return r;
+}
+// Schräglage der Schriftzeilen schätzen (Projektionsprofil): Winkel mit den schärfsten Zeilen gewinnt
+function skewAngle(src) {
+  const S = Math.min(1, 500 / Math.max(src.width, src.height)), W = Math.round(src.width * S), H = Math.round(src.height * S);
+  const c = document.createElement("canvas"); c.width = W; c.height = H;
+  const x = c.getContext("2d"); x.drawImage(src, 0, 0, W, H);
+  const d = x.getImageData(0, 0, W, H).data, pts = [];
+  for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) if (d[(yy * W + xx) * 4] < 100) pts.push(xx - W / 2, yy - H / 2);
+  if (pts.length < 200 || pts.length / 2 > W * H * 0.4) return 0;
+  const score = a => {
+    const sn = Math.sin(a), cs = Math.cos(a), off = Math.ceil(Math.hypot(W, H) / 2), bins = new Float32Array(off * 2 + 1);
+    for (let i = 0; i < pts.length; i += 2) bins[Math.round(pts[i + 1] * cs - pts[i] * sn) + off]++;
+    let v = 0; for (let i = 0; i < bins.length; i++) v += bins[i] * bins[i]; return v;
+  };
+  let best = 0, bs = score(0);
+  for (let deg = -15; deg <= 15; deg += 1) { if (!deg) continue; const a = deg * Math.PI / 180, v = score(a); if (v > bs * 1.03 && v > (best ? score(best) : 0)) { best = a; } }
+  if (!best) return 0;
+  for (const dd of [-0.5, 0.5]) { const a = best + dd * Math.PI / 180; if (score(a) > score(best)) best = a; }
+  return best;
 }
 async function makeThumb(blob) {
   const c = scaleToCanvas(await loadBitmap(blob), 360);
@@ -361,9 +390,9 @@ function onOcrLog(m) {
   else if (/loading|initializ/.test(m.status || "")) { p = 0.05 + 0.15 * (m.progress || 0); $("#ocrStatus").textContent = "Texterkennung wird geladen (nur beim ersten Mal etwas länger) …"; }
   if (p) $("#ocrBar").style.width = Math.round(p * 100) + "%";
 }
-async function recognize(blob, target, sparse) {
+async function recognize(blob, target, sparse, fix) {
   const w = await ocrWorker();
-  const c = await prepForOcr(blob, target);
+  const c = await prepForOcr(blob, target, fix);
   let r;
   if (sparse) { // verstreuter Text (ganzes Foto): jede Zeile einzeln suchen
     await w.setParameters({ tessedit_pageseg_mode: "11" });
@@ -386,29 +415,34 @@ async function cropToText(blob, box) {
   let r;
   await w.setParameters({ tessedit_pageseg_mode: "11" });
   try { r = await w.recognize(c, {}, { blocks: true }); } finally { await w.setParameters({ tessedit_pageseg_mode: "3" }); }
-  const boxes = [];
+  const k = bmp.width / c.width, words = [];
   for (const b of r.data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const wd of l.words || []) {
     const t = (wd.text || "").replace(/[^A-Za-zÀ-ÿ0-9@]/g, "");
-    if (t.length >= 3 && (wd.confidence || 0) >= 55) boxes.push(wd.bbox);
+    if (t.length >= 3 && (wd.confidence || 0) >= 55) words.push({ x0: wd.bbox.x0 * k, y0: wd.bbox.y0 * k, x1: wd.bbox.x1 * k, y1: wd.bbox.y1 * k, line: l });
   }
-  if (boxes.length < 2) return null;
-  // Ausreisser weglassen: nur Wörter nahe beim Median
-  const cx = boxes.map(b => (b.x0 + b.x1) / 2).sort((a, b) => a - b), cy = boxes.map(b => (b.y0 + b.y1) / 2).sort((a, b) => a - b);
-  const mx = cx[cx.length >> 1], my = cy[cy.length >> 1], lim = Math.max(c.width, c.height) * 0.3;
-  const keep = boxes.filter(b => Math.abs((b.x0 + b.x1) / 2 - mx) < lim && Math.abs((b.y0 + b.y1) / 2 - my) < lim);
+  let keep = words;
+  if (box) { // nur Wörter auf der gefundenen Karte
+    const ex = box.w * 0.8, ey = box.h * 0.8; // Zuschnitt kann auch nur ein Textblock der Karte sein
+    keep = words.filter(b => { const cx = (b.x0 + b.x1) / 2, cy = (b.y0 + b.y1) / 2; return cx > box.x - ex && cx < box.x + box.w + ex && cy > box.y - ey && cy < box.y + box.h + ey; });
+  } else if (words.length) { // Ausreisser weglassen: nur Wörter nahe beim Median
+    const cx = words.map(b => (b.x0 + b.x1) / 2).sort((a, b) => a - b), cy = words.map(b => (b.y0 + b.y1) / 2).sort((a, b) => a - b);
+    const mx = cx[cx.length >> 1], my = cy[cy.length >> 1], lim = Math.max(bmp.width, bmp.height) * 0.3;
+    keep = words.filter(b => Math.abs((b.x0 + b.x1) / 2 - mx) < lim && Math.abs((b.y0 + b.y1) / 2 - my) < lim);
+  }
   if (keep.length < 2) return null;
   let x0 = Math.min(...keep.map(b => b.x0)), y0 = Math.min(...keep.map(b => b.y0)), x1 = Math.max(...keep.map(b => b.x1)), y1 = Math.max(...keep.map(b => b.y1));
-  const bw = x1 - x0, bh = y1 - y0, m = Math.max(bw, bh) * 0.2;
-  x0 -= m; y0 -= m; x1 += m; y1 += m;
-  const k = bmp.width / c.width;
-  x0 *= k; y0 *= k; x1 *= k; y1 *= k;
-  // Gefundenen Kartenrand nie verkleinern, nur um fehlende Schrift erweitern
-  if (box) { x0 = Math.min(x0, box.x); y0 = Math.min(y0, box.y); x1 = Math.max(x1, box.x + box.w); y1 = Math.max(y1, box.y + box.h); }
+  const mx = (x1 - x0) * 0.3, my = (y1 - y0) * 0.2; // rechts fehlen oft schwach erkannte Wortenden
+  x0 -= mx * 0.5; y0 -= my; x1 += mx * 1.6; y1 += my * 1.35;
+  if (!box) { // ohne Kartenrand grosszügiger (Zeilen mit schlechter Erkennung)
+    const m2 = Math.max(x1 - x0, y1 - y0) * 0.1; x0 -= m2; y0 -= m2; x1 += m2; y1 += m2;
+  }
   x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(bmp.width, x1); y1 = Math.min(bmp.height, y1);
   if ((x1 - x0) * (y1 - y0) > bmp.width * bmp.height * 0.8) return null; // füllt ohnehin das Bild
-  const out = document.createElement("canvas"); out.width = Math.round(x1 - x0); out.height = Math.round(y1 - y0);
-  out.getContext("2d").drawImage(bmp, x0, y0, x1 - x0, y1 - y0, 0, 0, out.width, out.height);
-  state.smallWarn = out.width < 700 && out.height < 700;
+  const W0 = x1 - x0, H0 = y1 - y0, up = Math.min(3, Math.max(1, 1400 / Math.max(W0, H0)));
+  const out = document.createElement("canvas"); out.width = Math.round(W0 * up); out.height = Math.round(H0 * up);
+  const g = out.getContext("2d"); g.imageSmoothingQuality = "high";
+  g.drawImage(bmp, x0, y0, W0, H0, 0, 0, out.width, out.height);
+  state.smallWarn = Math.max(W0, H0) < 700;
   return new Promise(res => out.toBlob(res, "image/jpeg", 0.92));
 }
 // Wörter mit schlechter Erkennungsqualität weglassen (z. B. Muster aus QR-Code oder Logo)
@@ -445,10 +479,11 @@ async function runOcr() {
       $("#ocrStatus").textContent = "Suche die Karte im Foto …";
       const crop = await cropToText(full, card["box_" + side]);
       if (card.ocrToken !== token) return;
+      card["fix_" + side] = !!crop;
       if (crop) { card[side] = crop; card.dirty = true; $(side === "front" ? "#imgFront" : "#imgBack").src = blobUrl(side === "front" ? "ef" : "eb", crop); }
     }
-    if (card.front) { ocrPhase = { base: 0.2, span: card.back ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Vorderseite …"; tf = await recognize(card.front); }
-    if (card.back) { ocrPhase = { base: card.front ? 0.6 : 0.2, span: card.front ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Rückseite …"; tb = await recognize(card.back); }
+    if (card.front) { ocrPhase = { base: 0.2, span: card.back ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Vorderseite …"; tf = await recognize(card.front, 1600, false, card.fix_front); }
+    if (card.back) { ocrPhase = { base: card.front ? 0.6 : 0.2, span: card.front ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Rückseite …"; tb = await recognize(card.back, 1600, false, card.fix_back); }
     if (card.ocrToken !== token) return;
     card.raw = (tf ? "— Vorderseite —\n" + tf.trim() : "") + (tb ? "\n\n— Rückseite —\n" + tb.trim() : "");
     $("#rawText").textContent = card.raw;

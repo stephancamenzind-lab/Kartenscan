@@ -254,6 +254,16 @@
       if (sp) { f.vorname = sp[0]; f.nachname = sp[1]; }
     }
 
+    // Name und Funktion auf einer Zeile ("Stefan Streit Geschäftsführer"): Funktion abtrennen
+    if (f.nachname && FUNC.test(f.nachname) && !f.funktion) {
+      const parts = (f.vorname + " " + f.nachname).split(/\s+/), fi = parts.findIndex(w => FUNC.test(w));
+      if (fi >= 2) { f.funktion = parts.slice(fi).join(" "); f.vorname = parts.slice(0, fi - 1).join(" "); f.nachname = parts[fi - 1]; }
+    }
+    // Sicherheitsnetz: Name fehlt, E-Mail heisst vorname.nachname@…
+    if (!f.vorname && !f.nachname && localParts.length >= 2 && !/^(info|kontakt|contact|office|mail|admin|sales|verkauf|support|hello|hallo)$/.test(localParts[0])) {
+      f.vorname = cap(localParts[0]); f.nachname = localParts.slice(1).map(cap).join(" ");
+    }
+
     // Funktion
     const funcIdx = lines.findIndex((l, i) => !used.has(i) && FUNC.test(l) && !/@/.test(l) && l.length <= 70);
     if (funcIdx >= 0) {
@@ -296,6 +306,8 @@
       seenRest.add(k); return true;
     });
     if (rest.length) f.notiz = (f.notiz ? f.notiz + "\n" : "") + rest.join("\n").slice(0, 600);
+    // Firma mit Grossbuchstaben beginnen ("cura Group AG" -> "Cura Group AG")
+    if (/^[a-zäöü]/.test(f.firma) && /[A-Z]/.test(f.firma.slice(1)) || /^[a-zäöü]+$/.test(f.firma)) f.firma = f.firma.charAt(0).toUpperCase() + f.firma.slice(1);
     return f;
   }
 
