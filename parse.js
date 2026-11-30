@@ -6,7 +6,11 @@
   const LEGAL = /\b(AG|GmbH|SA|S\.A\.|Sàrl|Sarl|SARL|Sagl|SAGL|SNC|Ltd\.?|LLC|Inc\.?|Corp\.?|KG|OHG|e\.K\.|eG|Co\.|Genossenschaft|Holding|Stiftung|Verein|Treuhand|Group|Gruppe|Partners?|Associates|Consulting|Services|Solutions|Technologies|Systems|Bank|Versicherung|Assurances?|Assicurazioni|Immobilien|Architekten|Anwälte|Rechtsanwälte|Kanzlei|Studio|Atelier|Praxis|Klinik|Hotel|Restaurant|Garage)\b/i;
   const FUNC = /\b(CEO|CFO|CTO|COO|CMO|CIO|CDO|VR|Verwaltungsrat\w*|Präsident\w*|President|Président\w*|Presidente|Vizepräsident\w*|Vice|Geschäftsführ\w*|Geschäftsleit\w*|Inhaber\w*|Owner|Gründer\w*|Founder|Co-Founder|Mitinhaber\w*|Partner\w*|Associé\w*|Socio|Leiter\w*|Leitung|Head|Teamleit\w*|Bereichsleit\w*|Abteilungsleit\w*|Projektleit\w*|Filialleit\w*|Manager\w*|Managing|Direktor\w*|Director|Directeur|Directrice|Direttore|Direttrice|Berater\w*|Beraterin|Consultant|Conseill\w*|Consulente|Verkauf\w*|Vertrieb\w*|Sales|Vente\w*|Vendite|Marketing|Account|Key|Officer|Executive|Senior|Junior|Assistent\w*|Assistant\w*|Assistente|Sachbearbeit\w*|Spezialist\w*|Specialist|Spécialiste|Specialista|Fachfrau|Fachmann|Fach\w+|Ingenieur\w*|Engineer|Ingénieur\w*|Ingegnere|Architekt\w*|Architect\w*|Architecte|Architetto|Entwickler\w*|Developer|Designer\w*|Treuhänder\w*|Anwalt|Anwältin|Rechtsanwält\w*|Avocat\w*|Avvocato|Notar\w*|Arzt|Ärztin|Médecin|Medico|Agent\w*|Agente|Makler\w*|Broker|Coach|Trainer\w*|Responsable|Responsabile|Chef\w*|Capo|Collaborat\w*|Mitarbeiter\w*|Kundenberat\w*|Kundenbetreu\w*|Analyst\w*|Controller|Buchhalt\w*|Lehrer\w*|Professor\w*|Prof\.|Dr\.|Dipl\.|lic\.|MBA|MSc|BSc|eidg\.)/;
   const STREET = /(strasse|straße|str\.|gasse|weg|platz|allee|ring|rain|halde|matte|hof|graben|quai|ufer|steig|stutz|rue|route|chemin|ch\.|avenue|av\.|boulevard|bd\.?|place|impasse|via|viale|piazza|corso|vicolo|largo|street|road|lane|drive|square|postfach|case postale|casella postale|p\.?o\.? box)\b/i;
-  const DEPT = /\b(Abteilung|Department|Dept\.?|Département|Dipartimento|Bereich|Division|Team|Service|Servizio)\b/i;
+  const DEPT = /\b(Abteilung|Department|Dept\.?|Département|Departement|Dipartimento|Bereich|Division|Team|Service|Servizio|Amt|Ämter|Direktion|Sektion|Dienststelle|Fachstelle|Generalsekretariat|Staatskanzlei|Office|Ufficio)\b/i;
+  // Behörden und Institutionen: zählen als Firma, nie als Name
+  const GOV = /\b(Kanton|Canton|Cantone|Gemeinde|Stadt|Ville|Città|Comune|Bundesamt|Eidgenössisch\w*|Confédération|Eidgenossenschaft|Universität|Université|Università|Hochschule|Fachhochschule|Spital|Hôpital|Ospedale|Polizei|Police|Polizia)\b/i;
+  // Verbindungswörter kommen in Namen nicht vor ("Wirtschaft und Inneres")
+  const CONNECT = /(^|\s)(und|für|fuer|and|for|of|et|pour|per|e|&)(\s|$)/i;
   const NAME_PARTICLE = /^(von|van|de|di|da|del|della|der|den|du|le|la|zu|zur|ten|ter|vom|dos|das)$/i;
   const WEBMAIL = /^(gmail|googlemail|bluewin|gmx|hotmail|outlook|live|yahoo|icloud|me|mac|sunrise|hispeed|swissonline|web|t-online|freesurf|orange|proton|protonmail|yandex|aol|msn|vtxmail|green|quickline)\./i;
   const COUNTRY_BY_CODE = { "41": "Schweiz", "49": "Deutschland", "43": "Österreich", "33": "Frankreich", "39": "Italien", "423": "Liechtenstein", "44": "Grossbritannien", "1": "USA", "31": "Niederlande", "32": "Belgien", "352": "Luxemburg", "34": "Spanien" };
@@ -197,14 +201,22 @@
       else if (/\.de$/.test(f.web) && f.plz.length === 5) f.land = "Deutschland";
     }
 
+    // Einzelnes Stichwort auf eigener Zeile ("DEPARTEMENT" / "WIRTSCHAFT UND INNERES") mit der nächsten Zeile verbinden
+    for (let i = 0; i < lines.length - 1; i++) {
+      if (!used.has(i) && !used.has(i + 1) && /^\S+$/.test(lines[i]) && (DEPT.test(lines[i]) || GOV.test(lines[i])) && !/\d|@/.test(lines[i + 1])) {
+        lines[i] = lines[i] + " " + lines[i + 1]; lines.splice(i + 1, 1);
+        const nu = new Set(); used.forEach(u => nu.add(u > i + 1 ? u - 1 : u)); used.clear(); nu.forEach(u => used.add(u));
+      }
+    }
     // Abteilung
-    lines.forEach((l, i) => { if (!f.abteilung && !used.has(i) && DEPT.test(l) && l.split(" ").length <= 6) { f.abteilung = tidy(l); used.add(i); } });
+    lines.forEach((l, i) => { if (!used.has(i) && DEPT.test(l) && !GOV.test(l) && l.split(" ").length <= 7 && (f.abteilung.match(/,/g) || []).length < 2) { f.abteilung = (f.abteilung ? f.abteilung + ", " : "") + tidy(l); used.add(i); } });
 
     // Firma
     const LEGAL_FORM = /\b(AG|GmbH|SA|S\.A\.|Sàrl|Sarl|SARL|Sagl|SAGL|SNC|Ltd\.?|LLC|Inc\.?|Corp\.?|KG|OHG|e\.K\.|eG|Genossenschaft|Stiftung|Verein)\b/;
     const firmaOk = (l, i) => !used.has(i) && !FUNC.test(l.replace(/\bPartner\w*/i, "")) && l.length <= 60;
     let firmaIdx = lines.findIndex((l, i) => firmaOk(l, i) && LEGAL_FORM.test(l));
     if (firmaIdx < 0) firmaIdx = lines.findIndex((l, i) => firmaOk(l, i) && LEGAL.test(l));
+    if (firmaIdx < 0) firmaIdx = lines.findIndex((l, i) => firmaOk(l, i) && GOV.test(l) && l.split(" ").length <= 6);
     if (firmaIdx >= 0) { f.firma = tidy(lines[firmaIdx]); used.add(firmaIdx); }
 
     // Name
@@ -219,7 +231,7 @@
       if (!core.every(w => /^[A-ZÄÖÜÉÈÀÂÎÔÇ][A-Za-zÀ-ÿ'’\-]+\.?$/.test(w) || NAME_PARTICLE.test(w))) return;
       if (!core.every(w => /[aeiouyäöüéèêàâîôûAEIOUYÄÖÜÉÈ]/.test(w))) return;
       if (core.filter(w => w.replace(/[^A-Za-zÀ-ÿ]/g, "").length >= 3).length < 2) return;
-      if (LEGAL.test(l) || STREET.test(l) || DEPT.test(l)) return;
+      if (LEGAL.test(l) || STREET.test(l) || DEPT.test(l) || GOV.test(l) || CONNECT.test(l)) return;
       let score = 0;
       const lw = core.map(w => w.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, ""));
       for (const lp of localParts) {
@@ -306,6 +318,12 @@
       seenRest.add(k); return true;
     });
     if (rest.length) f.notiz = (f.notiz ? f.notiz + "\n" : "") + rest.join("\n").slice(0, 600);
+    // GROSSSCHRIFT in Firma/Abteilung lesbar machen ("KANTON AARGAU" -> "Kanton Aargau"), Rechtsformen bleiben
+    const unCaps = t => t.split(/(\s+|,\s*)/).map(w => /[a-zäöü]/.test(w) ? w
+      : /^(UND|FÜR|FUER|DER|DES|DIE|ET|POUR|DE|DI|PER)$/.test(w) ? w.toLowerCase()
+      : /^[A-ZÄÖÜ]{4,}$/.test(w) && !LEGAL_FORM.test(w) ? w.charAt(0) + w.slice(1).toLowerCase() : w).join("");
+    if (f.firma && GOV.test(f.firma) && f.firma === f.firma.toUpperCase()) f.firma = unCaps(f.firma);
+    if (f.abteilung) f.abteilung = f.abteilung.split(", ").map(a => a === a.toUpperCase() ? unCaps(a) : a).join(", ");
     // Firma mit Grossbuchstaben beginnen ("cura Group AG" -> "Cura Group AG")
     if (/^[a-zäöü]/.test(f.firma) && /[A-Z]/.test(f.firma.slice(1)) || /^[a-zäöü]+$/.test(f.firma)) f.firma = f.firma.charAt(0).toUpperCase() + f.firma.slice(1);
     return f;
