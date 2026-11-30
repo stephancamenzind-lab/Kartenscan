@@ -132,7 +132,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v14";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v15";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -403,7 +403,9 @@ async function runOcr() {
     $("#ocrBar").style.width = "100%";
     const n = FIELDS.filter(k => k !== "notiz" && found[k]).length;
     const small = state.smallWarn ? " Die Karte war sehr klein im Bild. Für ein gutes Ergebnis näher ran, sodass die Karte das Bild fast füllt." : "";
-    setStatus("#ocrStatus", (n ? n + " Felder erkannt. Bitte kurz prüfen und speichern." : "Kaum Text erkannt. Bitte mit mehr Licht nochmals scannen oder Felder von Hand ausfüllen.") + small, small ? "warn" : n ? "ok" : "warn");
+    let auto = false;
+    try { auto = await saveCurrent(true); } catch (e) {}
+    setStatus("#ocrStatus", (n ? n + " Felder erkannt" + (auto ? " und in der Kartei gespeichert" : "") + ". Bitte kurz prüfen, Änderungen mit «Speichern» sichern." : "Kaum Text erkannt. Bitte mit mehr Licht nochmals scannen oder Felder von Hand ausfüllen.") + small, small ? "warn" : n ? "ok" : "warn");
   } catch (e) {
     console.error(e);
     setStatus("#ocrStatus", "Die Texterkennung hat nicht geklappt. Prüfe die Internetverbindung (beim ersten Mal nötig) und versuche es nochmals.", "err");
@@ -427,25 +429,37 @@ function showEdit() {
 }
 function openCard(c) {
   state.cur = { ...c, f: { ...(c.f || {}) }, isNew: false };
-  setForm(state.cur.f); $("#ocrBox").hidden = true; showEdit();
+  setForm(state.cur.f); state.cur.savedJson = JSON.stringify(getForm()); $("#ocrBox").hidden = true; showEdit();
 }
 document.querySelectorAll("[data-retake]").forEach(b => b.addEventListener("click", () => { state.retake = true; openCam(b.dataset.retake); }));
-$("#editBack").addEventListener("click", () => { show("home"); });
+$("#editBack").addEventListener("click", async () => {
+  const c = state.cur;
+  if (c && (c.dirty || c.isNew || c.savedJson !== JSON.stringify(getForm()))) {
+    try { if (await saveCurrent(true)) setStatus("#homeStatus", "«" + nameOf(getForm()) + "» automatisch gespeichert.", "ok"); } catch (e) {}
+  }
+  show("home");
+});
 $("#form").addEventListener("submit", e => e.preventDefault());
 
+async function saveCurrent(quiet) {
+  const c = state.cur; if (!c) return false; const f = getForm();
+  if (!FIELDS.some(k => f[k]) && !c.front && !c.back) return false;
+  const now = Date.now();
+  const thumb = c.dirty || !c.thumb ? (c.front ? await makeThumb(c.front) : c.back ? await makeThumb(c.back) : null) : c.thumb;
+  const rec = { id: c.id, f, front: c.front || null, back: c.back || null, thumb, raw: c.raw || "", created: c.created || now, updated: now };
+  await dbPut(rec);
+  if (window.KSDrive) KSDrive.changed();
+  Object.assign(c, rec, { isNew: false, dirty: false });
+  c.savedJson = JSON.stringify(f);
+  $("#editBadge").textContent = "Gespeicherte Karte"; $("#btnDel").hidden = false;
+  await loadCards();
+  if (!quiet) setStatus("#homeStatus", "«" + nameOf(f) + "» gespeichert.", "ok");
+  return true;
+}
 $("#btnSave").addEventListener("click", async () => {
   if (window.KSDrive) KSDrive.ensureToken(); // Anmeldung braucht einen Klick, darum hier
-  const c = state.cur; const f = getForm();
-  if (!FIELDS.some(k => f[k]) && !c.front) { setStatus("#editStatus", "Noch nichts zu speichern.", "warn"); return; }
-  const now = Date.now();
   try {
-    const thumb = c.dirty || !c.thumb ? (c.front ? await makeThumb(c.front) : c.back ? await makeThumb(c.back) : null) : c.thumb;
-    const rec = { id: c.id, f, front: c.front || null, back: c.back || null, thumb, raw: c.raw || "", created: c.created || now, updated: now };
-    await dbPut(rec);
-    if (window.KSDrive) KSDrive.changed();
-    Object.assign(c, rec, { isNew: false, dirty: false });
-    await loadCards();
-    setStatus("#homeStatus", "«" + nameOf(f) + "» gespeichert.", "ok");
+    if (!(await saveCurrent(false))) { setStatus("#editStatus", "Noch nichts zu speichern.", "warn"); return; }
     show("home");
   } catch (e) { setStatus("#editStatus", "Speichern hat nicht geklappt: " + (e && e.name === "QuotaExceededError" ? "Speicher voll." : "bitte nochmals versuchen."), "err"); }
 });
