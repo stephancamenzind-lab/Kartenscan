@@ -1,0 +1,12 @@
+<!doctype html><script src="vendor/tesseract/tesseract.min.js"></script><script>
+const base=new URL(".",location.href).href;
+async function prep(url,target,mode){const img=new Image();img.src=url;await img.decode();
+const s=Math.min(4,target/Math.max(img.width,img.height));const c=document.createElement('canvas');c.width=Math.round(img.width*s);c.height=Math.round(img.height*s);
+const x=c.getContext('2d');x.imageSmoothingQuality='high';x.drawImage(img,0,0,c.width,c.height);
+const d=x.getImageData(0,0,c.width,c.height),a=d.data;const h=new Uint32Array(256);
+for(let i=0;i<a.length;i+=4){const g=(mode==='max'?Math.max(a[i],a[i+1],a[i+2]):(a[i]*299+a[i+1]*587+a[i+2]*114)/1000)|0;a[i]=g;h[g]++}
+const n=a.length/4;let lo=0,hi=255,acc=0;for(let i=0;i<256;i++){acc+=h[i];if(acc>n*.01){lo=i;break}}acc=0;for(let i=255;i>=0;i--){acc+=h[i];if(acc>n*.01){hi=i;break}}
+const k=255/Math.max(1,hi-lo);for(let i=0;i<a.length;i+=4){let g=Math.max(0,Math.min(255,(a[i]-lo)*k));if(mode==='inv')g=255-g;a[i]=a[i+1]=a[i+2]=g}x.putImageData(d,0,0);return c}
+window.run=async(url,target,mode)=>{window.w=window.w||await Tesseract.createWorker(['deu','eng'],1,{workerPath:base+'vendor/tesseract/worker.min.js',corePath:base+'vendor/tesseract/',langPath:base+'vendor/lang',gzip:true});
+await w.setParameters({preserve_interword_spaces:'1',user_defined_dpi:'300'});const r=await w.recognize(await prep(url,target,mode));return r.data.text}
+</script>

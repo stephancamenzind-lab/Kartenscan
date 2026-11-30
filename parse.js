@@ -107,7 +107,7 @@
     // E-Mail
     const fixedText = allText.replace(/\s*(@|\(at\)|\[at\])\s*/gi, "@").replace(/@\s*\./g, "@");
     const em = fixedText.match(/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i);
-    if (em) f.email = em[0].replace(/[.,;]+$/, "").toLowerCase();
+    if (em) f.email = em[0].replace(/^[._%+\-]+/, "").replace(/[.,;_\-]+$/, "").toLowerCase();
     lines.forEach((l, i) => { if (/@|\(at\)/i.test(l) && !/\d{4,}/.test(l.replace(/\S+@\S+/, ""))) used.add(i); });
     const emailDomain = f.email ? f.email.split("@")[1] : "";
     const emailLocal = f.email ? f.email.split("@")[0] : "";
