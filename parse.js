@@ -4,8 +4,10 @@
   "use strict";
 
   const LEGAL = /\b(AG|GmbH|SA|S\.A\.|Sàrl|Sarl|SARL|Sagl|SAGL|SNC|Ltd\.?|LLC|Inc\.?|Corp\.?|KG|OHG|e\.K\.|eG|Co\.|Genossenschaft|Holding|Stiftung|Verein|Treuhand|Group|Gruppe|Partners?|Associates|Consulting|Services|Solutions|Technologies|Systems|Bank|Versicherung|Assurances?|Assicurazioni|Immobilien|Architekten|Anwälte|Rechtsanwälte|Kanzlei|Studio|Atelier|Praxis|Klinik|Hotel|Restaurant|Garage)\b/i;
-  const FUNC = /\b(CEO|CFO|CTO|COO|CMO|CIO|CDO|VR|Verwaltungsrat\w*|Präsident\w*|President|Président\w*|Presidente|Vizepräsident\w*|Vice|Geschäftsführ\w*|Geschäftsleit\w*|Inhaber\w*|Owner|Gründer\w*|Founder|Co-Founder|Mitinhaber\w*|Partner\w*|Associé\w*|Socio|Leiter\w*|Leitung|Head|Teamleit\w*|Bereichsleit\w*|Abteilungsleit\w*|Projektleit\w*|Filialleit\w*|Manager\w*|Managing|Direktor\w*|Director|Directeur|Directrice|Direttore|Direttrice|Berater\w*|Beraterin|Consultant|Conseill\w*|Consulente|Verkauf\w*|Vertrieb\w*|Sales|Vente\w*|Vendite|Marketing|Account|Key|Officer|Executive|Senior|Junior|Assistent\w*|Assistant\w*|Assistente|Sachbearbeit\w*|Spezialist\w*|Specialist|Spécialiste|Specialista|Fachfrau|Fachmann|Fach\w+|Ingenieur\w*|Engineer|Ingénieur\w*|Ingegnere|Architekt\w*|Architect\w*|Architecte|Architetto|Entwickler\w*|Developer|Designer\w*|Treuhänder\w*|Anwalt|Anwältin|Rechtsanwält\w*|Avocat\w*|Avvocato|Notar\w*|Arzt|Ärztin|Médecin|Medico|Agent\w*|Agente|Makler\w*|Broker|Coach|Trainer\w*|Responsable|Responsabile|Chef\w*|Capo|Collaborat\w*|Mitarbeiter\w*|Kundenberat\w*|Kundenbetreu\w*|Analyst\w*|Controller|Buchhalt\w*|Lehrer\w*|Professor\w*|Prof\.|Dr\.|Dipl\.|lic\.|MBA|MSc|BSc|eidg\.)/;
+  const FUNC = /\b(CEO|CFO|CTO|COO|CMO|CIO|CDO|VR|Verwaltungsrat\w*|Präsident\w*|President|Président\w*|Presidente|Vizepräsident\w*|Vice|Geschäftsführ\w*|Geschäftsleit\w*|Inhaber\w*|Owner|Gründer\w*|Founder|Co-Founder|Cofounder|Gründerin|Fondat\w*|Entrepreneur\w*|Unternehmer\w*|Imprenditor\w*|Mitinhaber\w*|Partner\w*|Associé\w*|Socio|Leiter\w*|Leitung|Head|Teamleit\w*|Bereichsleit\w*|Abteilungsleit\w*|Projektleit\w*|Filialleit\w*|Manager\w*|Managing|Direktor\w*|Director|Directeur|Directrice|Direttore|Direttrice|Berater\w*|Beraterin|Consultant|Conseill\w*|Consulente|Verkauf\w*|Vertrieb\w*|Sales|Vente\w*|Vendite|Marketing|Account|Key|Officer|Executive|Senior|Junior|Assistent\w*|Assistant\w*|Assistente|Sachbearbeit\w*|Spezialist\w*|Specialist|Spécialiste|Specialista|Fachfrau|Fachmann|Fach\w+|Ingenieur\w*|Engineer|Ingénieur\w*|Ingegnere|Architekt\w*|Architect\w*|Architecte|Architetto|Entwickler\w*|Developer|Designer\w*|Treuhänder\w*|Anwalt|Anwältin|Rechtsanwält\w*|Avocat\w*|Avvocato|Notar\w*|Arzt|Ärztin|Médecin|Medico|Agent\w*|Agente|Makler\w*|Broker|Coach|Trainer\w*|Responsable|Responsabile|Chef\w*|Capo|Collaborat\w*|Mitarbeiter\w*|Kundenberat\w*|Kundenbetreu\w*|Analyst\w*|Controller|Buchhalt\w*|Lehrer\w*|Professor\w*|Prof\.|Dr\.|Dipl\.|lic\.|MBA|MSc|BSc|eidg\.)/;
   const STREET = /(strasse|straße|str\.|gasse|weg|platz|allee|ring|rain|halde|matte|hof|graben|quai|ufer|steig|stutz|rue|route|chemin|ch\.|avenue|av\.|boulevard|bd\.?|place|impasse|via|viale|piazza|corso|vicolo|largo|street|road|lane|drive|square|postfach|case postale|casella postale|p\.?o\.? box)\b/i;
+  // Funktion auch in GROSSSCHRIFT erkennen ("FOUNDER | ENTREPRENEUR")
+  const isFunc = l => FUNC.test(l) || FUNC.test(String(l).toLowerCase().replace(/(^|[\s\-\/|])([a-zäöüéè])/g, (m, a, b) => a + b.toUpperCase()));
   const DEPT = /\b(Abteilung|Department|Dept\.?|Département|Departement|Dipartimento|Bereich|Division|Team|Service|Servizio|Amt|Ämter|Direktion|Sektion|Dienststelle|Fachstelle|Generalsekretariat|Staatskanzlei|Office|Ufficio)\b/i;
   // Behörden und Institutionen: zählen als Firma, nie als Name
   const GOV = /\b(Kanton|Canton|Cantone|Gemeinde|Stadt|Ville|Città|Comune|Bundesamt|Eidgenössisch\w*|Confédération|Eidgenossenschaft|Universität|Université|Università|Hochschule|Fachhochschule|Spital|Hôpital|Ospedale|Polizei|Police|Polizia)\b/i;
@@ -18,7 +20,7 @@
   const COUNTRY_WORDS = [[/\b(Schweiz|Switzerland|Suisse|Svizzera|Swiss)\b/i, "Schweiz"], [/\b(Deutschland|Germany|Allemagne|Germania)\b/i, "Deutschland"], [/\b(Österreich|Austria|Autriche)\b/i, "Österreich"], [/\b(Liechtenstein)\b/i, "Liechtenstein"], [/\b(Frankreich|France|Francia)\b/i, "Frankreich"], [/\b(Italien|Italy|Italie|Italia)\b/i, "Italien"]];
 
   function clean(s) {
-    s = s.replace(/[|•·●▪■◆►»«“”„"\\_~^`{}\[\]<>¦©®™]/g, " ").replace(/\s{2,}/g, " ").trim();
+    s = s.replace(/([A-Za-zÀ-ÿ])\s+[|¦]\s+(?=[A-Za-zÀ-ÿ])/g, "$1 / ").replace(/[|•·●▪■◆►»«“”„"\\_~^`{}\[\]<>¦©®™]/g, " ").replace(/\s{2,}/g, " ").trim();
     // Logo- und Störzeichen am Anfang/Ende entfernen (z. B. "x \\ Cura Group", "= Muster AG")
     let prev;
     do {
@@ -213,7 +215,7 @@
 
     // Firma
     const LEGAL_FORM = /\b(AG|GmbH|SA|S\.A\.|Sàrl|Sarl|SARL|Sagl|SAGL|SNC|Ltd\.?|LLC|Inc\.?|Corp\.?|KG|OHG|e\.K\.|eG|Genossenschaft|Stiftung|Verein)\b/;
-    const firmaOk = (l, i) => !used.has(i) && !FUNC.test(l.replace(/\bPartner\w*/i, "")) && l.length <= 60;
+    const firmaOk = (l, i) => !used.has(i) && !isFunc(l.replace(/\bPartner\w*/i, "")) && l.length <= 60;
     let firmaIdx = lines.findIndex((l, i) => firmaOk(l, i) && LEGAL_FORM.test(l));
     if (firmaIdx < 0) firmaIdx = lines.findIndex((l, i) => firmaOk(l, i) && LEGAL.test(l));
     if (firmaIdx < 0) firmaIdx = lines.findIndex((l, i) => firmaOk(l, i) && GOV.test(l) && l.split(" ").length <= 6);
@@ -239,7 +241,7 @@
         if (lw.some(w => w.replace(/[^a-z]/g, "") === lpn || (lpn.length >= 4 && w.startsWith(lpn)))) score += 4;
       }
       if (emailLocal.length >= 2 && lw.length && emailLocal.toLowerCase().startsWith(lw[0][0]) && emailLocal.toLowerCase().includes(lw[lw.length - 1].replace(/[^a-z]/g, ""))) score += 3;
-      if (FUNC.test(l)) score -= 3;
+      if (isFunc(core.join(" "))) { if (score < 4) return; score -= 3; }
       if (core.length === 2) score += 1;
       if (l === l.toUpperCase() && l.length > 3) score -= 0.5;
       score -= i * 0.1;
@@ -267,8 +269,8 @@
     }
 
     // Name und Funktion auf einer Zeile ("Stefan Streit Geschäftsführer"): Funktion abtrennen
-    if (f.nachname && FUNC.test(f.nachname) && !f.funktion) {
-      const parts = (f.vorname + " " + f.nachname).split(/\s+/), fi = parts.findIndex(w => FUNC.test(w));
+    if (f.nachname && isFunc(f.nachname) && !f.funktion) {
+      const parts = (f.vorname + " " + f.nachname).split(/\s+/), fi = parts.findIndex(w => isFunc(w));
       if (fi >= 2) { f.funktion = parts.slice(fi).join(" "); f.vorname = parts.slice(0, fi - 1).join(" "); f.nachname = parts[fi - 1]; }
     }
     // Sicherheitsnetz: Name fehlt, E-Mail heisst vorname.nachname@…
@@ -277,10 +279,10 @@
     }
 
     // Funktion
-    const funcIdx = lines.findIndex((l, i) => !used.has(i) && FUNC.test(l) && !/@/.test(l) && l.length <= 70);
+    const funcIdx = lines.findIndex((l, i) => !used.has(i) && isFunc(l) && !/@/.test(l) && l.length <= 70);
     if (funcIdx >= 0) {
-      f.funktion = tidy(lines[funcIdx]); used.add(funcIdx);
-      if (funcIdx + 1 < lines.length && !used.has(funcIdx + 1) && FUNC.test(lines[funcIdx + 1]) && lines[funcIdx + 1].length < 40) { f.funktion += ", " + lines[funcIdx + 1]; used.add(funcIdx + 1); }
+      f.funktion = tidy(lines[funcIdx].replace(/\s+[I|l1¦]\s+/g, " \u2502 ")).replace(/\s*\u2502\s*/g, " | ").replace(/\s+\/\s+/g, " | "); used.add(funcIdx);
+      if (funcIdx + 1 < lines.length && !used.has(funcIdx + 1) && isFunc(lines[funcIdx + 1]) && lines[funcIdx + 1].length < 40) { f.funktion += ", " + lines[funcIdx + 1]; used.add(funcIdx + 1); }
     }
 
     // Firma ohne Rechtsform: grösste/oberste übrige Zeile oder aus E-Mail-Domain
@@ -323,6 +325,10 @@
       : /^(UND|FÜR|FUER|DER|DES|DIE|ET|POUR|DE|DI|PER)$/.test(w) ? w.toLowerCase()
       : /^[A-ZÄÖÜ]{4,}$/.test(w) && !LEGAL_FORM.test(w) ? w.charAt(0) + w.slice(1).toLowerCase() : w).join("");
     if (f.firma && GOV.test(f.firma) && f.firma === f.firma.toUpperCase()) f.firma = unCaps(f.firma);
+    if (f.funktion) {
+      // "FOUNDER I ENTREPRENEUR": das I ist ein Trennstrich (oben schon ersetzt)
+      if (f.funktion === f.funktion.toUpperCase()) f.funktion = unCaps(f.funktion);
+    }
     if (f.abteilung) f.abteilung = f.abteilung.split(", ").map(a => a === a.toUpperCase() ? unCaps(a) : a).join(", ");
     // Firma mit Grossbuchstaben beginnen ("cura Group AG" -> "Cura Group AG")
     if (/^[a-zäöü]/.test(f.firma) && /[A-Z]/.test(f.firma.slice(1)) || /^[a-zäöü]+$/.test(f.firma)) f.firma = f.firma.charAt(0).toUpperCase() + f.firma.slice(1);
