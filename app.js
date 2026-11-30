@@ -139,7 +139,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v25";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v26";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -644,7 +644,10 @@ $("#btnVcfAll").addEventListener("click", () => {
   if (noCards()) return;
   const txt = state.cards.map(c => vcard(c.f || {})).join("");
   download(new Blob([txt], { type: "text/vcard" }), "Visitenkarten.vcf");
-  setStatus("#homeStatus", state.cards.length === 1 ? "1 Kontakt als vCard gespeichert." : state.cards.length + " Kontakte als vCard gespeichert.", "ok");
+  const n = state.cards.length;
+  setStatus("#homeStatus", (n === 1 ? "1 Kontakt" : n + " Kontakte") + " als vCard heruntergeladen (Ordner «Downloads»). Am Computer nicht doppelklicken, sondern in Google Kontakte importieren: ", "ok");
+  const a = document.createElement("a"); a.href = "https://contacts.google.com/"; a.target = "_blank"; a.rel = "noopener"; a.textContent = "Google Kontakte öffnen › Importieren";
+  $("#homeStatus").appendChild(a);
 });
 
 /* ================= Excel ================= */
