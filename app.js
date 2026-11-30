@@ -139,7 +139,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v33";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v34";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -507,61 +507,215 @@ function cleanText(data) {
   }
   return out.join("\n");
 }
+/* ================= QR-Code ================= */
+let jsQRLoad = null;
+async function qrInCanvas(c) {
+  if ("BarcodeDetector" in window) {
+    try { const r = await new BarcodeDetector({ formats: ["qr_code"] }).detect(c); if (r && r[0] && r[0].rawValue) return r[0].rawValue; } catch (e) {}
+  }
+  if (!window.jsQR) { jsQRLoad = jsQRLoad || loadScript("vendor/jsQR.js"); try { await jsQRLoad; } catch (e) { jsQRLoad = null; return ""; } }
+  const d = c.getContext("2d").getImageData(0, 0, c.width, c.height);
+  const r = window.jsQR(d.data, c.width, c.height, { inversionAttempts: "attemptBoth" });
+  return r && r.data ? r.data : "";
+}
+function scaleUp(bmp, dim, maxUp) {
+  const s = Math.min(maxUp, dim / Math.max(bmp.width, bmp.height));
+  const c = document.createElement("canvas"); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+  const x = c.getContext("2d"); x.imageSmoothingQuality = "high"; x.drawImage(bmp, 0, 0, c.width, c.height); return c;
+}
+async function scanQR(card) {
+  // Kleine QR-Codes (wenige Pixel pro Punkt) werden erst vergrössert lesbar
+  for (const side of ["front", "back"]) {
+    if (!card[side]) continue;
+    const bmp = await loadBitmap(card[side]);
+    for (const dim of [1600, 2400]) { const t = await qrInCanvas(scaleUp(bmp, dim, 4)); if (t) return t; }
+    const full = card["full_" + side];
+    if (full) { const fb = await loadBitmap(full); const t = await qrInCanvas(scaleUp(fb, 3000, 1)); if (t) return t; }
+  }
+  return "";
+}
+
+/* ================= KI-Lesung (Claude, eigener Schlüssel) ================= */
+const AI_MODEL = "claude-haiku-5-5";
+function aiKey() { try { return localStorage.getItem("ks-ai-key") || ""; } catch (e) { return ""; } }
+const AI_SCHEMA = { type: "object", additionalProperties: false, required: FIELDS.slice(), properties: {} };
+const AI_DESC = { vorname: "Vorname(n) der Person", nachname: "Nachname der Person", firma: "Firma, Organisation oder Amt", funktion: "Funktion/Titel der Person, z. B. Geschäftsführer", abteilung: "Abteilung oder Bereich", mobil: "Handynummer", telefon: "Geschäftsnummer (Festnetz/Direktwahl)", email: "E-Mail-Adresse", web: "Website ohne https://", strasse: "Strasse mit Hausnummer, ggf. Postfach", plz: "Postleitzahl", ort: "Ort", land: "Land, nur wenn auf der Karte oder klar aus der Vorwahl/PLZ (z. B. Schweiz)", fax: "Faxnummer", notiz: "Weitere nützliche Angaben (weitere Nummern oder E-Mails, Social Media, Öffnungszeiten, Slogan nur wenn wichtig). Mehrere Zeilen mit \\n trennen" };
+FIELDS.forEach(k => AI_SCHEMA.properties[k] = { type: "string", description: AI_DESC[k] });
+const AI_SYSTEM = "Du liest Visitenkarten von Fotos ab und füllst die Felder einer Kontaktkartei. Regeln: Übernimm nur, was wirklich auf der Karte steht, nichts erfinden; leere Felder als \"\". Schreibe Namen, Firma und Funktion in normaler Gross-/Kleinschreibung, auch wenn sie auf der Karte in Grossbuchstaben stehen (Abkürzungen wie AG, GmbH, UBS, CEO bleiben gross). Telefonnummern im internationalen Format, z. B. +41 79 123 45 67; Schweizer Nummern mit 075 bis 079 sind Handynummern. Bei zwei Seiten: Angaben zusammenführen. Das Foto kann schief, klein, blass oder auf einem gemusterten Untergrund liegen; lies sorgfältig. Schweizer Schreibweise: ss statt ß.";
+async function aiImage(card, side) {
+  let src = card[side], box = card["box_" + side];
+  const full = card["full_" + side];
+  const bmp = await loadBitmap(full || src);
+  let c;
+  if (full && box) { // Kartenrand unsicher: grosszügigen Ausschnitt um die vermutete Karte schicken
+    const ex = 0.5, x0 = Math.max(0, box.x - box.w * ex), y0 = Math.max(0, box.y - box.h * ex);
+    const x1 = Math.min(bmp.width, box.x + box.w * (1 + ex)), y1 = Math.min(bmp.height, box.y + box.h * (1 + ex));
+    const w = x1 - x0, h = y1 - y0, s = Math.min(1, 1568 / Math.max(w, h));
+    c = document.createElement("canvas"); c.width = Math.round(w * s); c.height = Math.round(h * s);
+    const g = c.getContext("2d"); g.imageSmoothingQuality = "high"; g.drawImage(bmp, x0, y0, w, h, 0, 0, c.width, c.height);
+  } else c = scaleToCanvas(bmp, 1568);
+  const url = c.toDataURL("image/jpeg", 0.88);
+  return url.slice(url.indexOf(",") + 1);
+}
+function aiError(status, msg) {
+  const m = (msg || "").toLowerCase();
+  if (status === 401) return "Der KI-Schlüssel stimmt nicht. Bitte unter «KI-Lesung» neu einfügen.";
+  if (status === 403) return "Der KI-Schlüssel hat keine Berechtigung.";
+  if (/credit|balance|billing/.test(m)) return "Im Anthropic-Konto ist kein Guthaben mehr. Unter console.anthropic.com bei «Billing» aufladen.";
+  if (status === 429) return "Zu viele Anfragen an die KI, bitte kurz warten.";
+  if (status >= 500) return "Die KI ist gerade überlastet.";
+  return "Die KI-Lesung hat nicht geklappt (" + status + (msg ? ": " + msg.slice(0, 80) : "") + ").";
+}
+async function aiCall(body, key, ms) {
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), ms || 60000);
+  let res;
+  try {
+    res = await fetch("https://api.anthropic.com/v1/messages", { method: "POST", signal: ctl.signal, headers: {
+      "content-type": "application/json", "x-api-key": key, "anthropic-version": "2026-10-21", "anthropic-dangerous-direct-browser-access": "true" }, body: JSON.stringify(body) });
+  } catch (e) { throw new Error(e.name === "AbortError" ? "Die KI hat zu lange gebraucht." : "Keine Verbindung zur KI (Internet?)."); }
+  finally { clearTimeout(tm); }
+  let j = null; try { j = await res.json(); } catch (e) {}
+  if (!res.ok) throw new Error(aiError(res.status, j && j.error && j.error.message));
+  return j;
+}
+async function aiRead(card, key) {
+  const content = [];
+  for (const side of ["front", "back"]) {
+    if (!card[side]) continue;
+    content.push({ type: "text", text: side === "front" ? "Vorderseite:" : "Rückseite:" });
+    content.push({ type: "image", source: { type: "base64", media_type: "image/jpeg", data: await aiImage(card, side) } });
+  }
+  content.push({ type: "text", text: "Lies diese Visitenkarte und fülle die Felder aus." });
+  const j = await aiCall({ model: AI_MODEL, max_tokens: 4000, system: AI_SYSTEM,
+    output_config: { effort: "low", format: { type: "json_schema", schema: AI_SCHEMA } },
+    messages: [{ role: "user", content }] }, key);
+  if (j.stop_reason === "refusal") throw new Error("Die KI hat diese Karte nicht gelesen.");
+  const tb = (j.content || []).find(b => b.type === "text");
+  let o; try { o = JSON.parse(tb.text); } catch (e) { throw new Error("Die KI-Antwort war unvollständig."); }
+  const f = {}; FIELDS.forEach(k => f[k] = typeof o[k] === "string" ? o[k].replace(/ß/g, "ss").trim() : "");
+  for (const k of ["mobil", "telefon", "fax"]) if (f[k]) f[k] = KSParse.normPhone(f[k]);
+  if (f.telefon && !f.mobil && KSParse.isMobile(f.telefon)) { f.mobil = f.telefon; f.telefon = ""; }
+  f.email = f.email.replace(/^mailto:/i, "").replace(/\s+/g, "").toLowerCase();
+  f.web = f.web.replace(/^https?:\/\//i, "").replace(/\/$/, "");
+  f.notiz = f.notiz.replace(/\\n/g, "\n");
+  return f;
+}
+
+// Einstellungen KI-Lesung
+function aiRender(msg, kind) {
+  const has = !!aiKey();
+  $("#aiSetup").hidden = has; $("#aiSave").hidden = has; $("#aiTest").hidden = !has; $("#aiOff").hidden = !has;
+  setStatus("#aiStatus", msg || (has ? "KI-Lesung ist eingeschaltet. Der Schlüssel ist nur auf diesem Gerät gespeichert." : ""), kind || (has ? "ok" : ""));
+}
+async function aiCheck(key) {
+  setStatus("#aiStatus", "Prüfe den Schlüssel …");
+  try {
+    await aiCall({ model: AI_MODEL, max_tokens: 64, output_config: { effort: "low" }, messages: [{ role: "user", content: "Antworte nur mit OK." }] }, key, 30000);
+    return "";
+  } catch (e) { return e.message; }
+}
+$("#aiSave").addEventListener("click", async () => {
+  const k = ($("#aiKey").value || "").replace(/\s+/g, "");
+  if (!/^sk-ant-/.test(k)) { setStatus("#aiStatus", "Das sieht nicht wie ein Anthropic-Schlüssel aus. Er beginnt mit «sk-ant-».", "warn"); return; }
+  const err = await aiCheck(k);
+  if (err && /stimmt nicht|Berechtigung/.test(err)) { setStatus("#aiStatus", err, "err"); return; }
+  try { localStorage.setItem("ks-ai-key", k); } catch (e) { setStatus("#aiStatus", "Speichern ging nicht (privates Fenster?).", "err"); return; }
+  $("#aiKey").value = "";
+  aiRender(err ? "Schlüssel gespeichert. Hinweis: " + err : "Schlüssel gespeichert und geprüft. Ab jetzt liest die KI deine Karten.", err ? "warn" : "ok");
+});
+$("#aiTest").addEventListener("click", async () => { const err = await aiCheck(aiKey()); aiRender(err || "Der Schlüssel funktioniert.", err ? "err" : "ok"); });
+$("#aiOff").addEventListener("click", () => { try { localStorage.removeItem("ks-ai-key"); } catch (e) {} aiRender("Schlüssel entfernt. Die App liest wieder nur auf dem Gerät."); });
+aiRender();
+
+async function ocrLocal(card, token) {
+  let tf = "", tb = "";
+  // Erst normal lesen. Nur wenn wenig herauskommt und der Kartenrand unsicher war:
+  // Schrift im ganzen Foto suchen, dort zuschneiden, gerade drehen und vergrössert nochmals lesen
+  const fieldsIn = t => { const f = KSParse.parse(t, ""); return FIELDS.filter(k => k !== "notiz" && k !== "land" && f[k]).length; };
+  for (const side of ["front", "back"]) {
+    if (!card[side]) continue;
+    const isF = side === "front";
+    ocrPhase = isF ? { base: 0.2, span: card.back ? 0.4 : 0.8 } : { base: card.front ? 0.6 : 0.2, span: card.front ? 0.4 : 0.8 };
+    $("#ocrStatus").textContent = isF ? "Lese Vorderseite …" : "Lese Rückseite …";
+    let t = await recognize(card[side], 1600, false, card["fix_" + side]);
+    if (card.ocrToken !== token) return null;
+    if (fieldsIn(t) < 4) { // wenig gefunden: mit adaptiver Schwelle nochmals (blasse Schrift, Fotos auf der Karte)
+      $("#ocrStatus").textContent = "Blasse Schrift, lese genauer …";
+      const t2 = await recognize(card[side], 2600, false, "adapt");
+      if (card.ocrToken !== token) return null;
+      if (fieldsIn(t2) > fieldsIn(t)) t = t2;
+    }
+    const full = card["full_" + side]; card["full_" + side] = null;
+    if (full && fieldsIn(t) < 9) {
+      $("#ocrStatus").textContent = "Suche die Karte genauer im Foto …";
+      const crop = await cropToText(full, card["box_" + side]);
+      if (card.ocrToken !== token) return null;
+      if (crop) {
+        let t2 = await recognize(crop, 1600, false, true);
+        if (card.ocrToken !== token) return null;
+        if (fieldsIn(t2) < 6) { // Ausschnitt auch mit adaptiver Schwelle lesen (blasse Schrift)
+          const t3 = await recognize(crop, 2000, false, "adapt");
+          if (card.ocrToken !== token) return null;
+          if (fieldsIn(t3) > fieldsIn(t2)) t2 = t3;
+        }
+        if (fieldsIn(t2) >= fieldsIn(t)) {
+          t = t2; card[side] = crop; card["fix_" + side] = true; card.dirty = true;
+          $(isF ? "#imgFront" : "#imgBack").src = blobUrl(isF ? "ef" : "eb", crop);
+        }
+      }
+    }
+    if (isF) tf = t; else tb = t;
+  }
+  return { tf, tb };
+}
 async function runOcr() {
   const card = state.cur; if (!card || (!card.front && !card.back)) return;
   const token = card.ocrToken = Math.random();
-  $("#ocrBox").hidden = false; $("#ocrBar").style.width = "3%"; setStatus("#ocrStatus", "Texterkennung läuft …");
+  $("#ocrBox").hidden = false; $("#ocrBar").style.width = "3%"; setStatus("#ocrStatus", "Suche QR-Code …");
+  const cnt = f => f ? FIELDS.filter(k => k !== "notiz" && k !== "land" && f[k]).length : 0;
   try {
-    let tf = "", tb = "";
-    // Erst normal lesen. Nur wenn wenig herauskommt und der Kartenrand unsicher war:
-    // Schrift im ganzen Foto suchen, dort zuschneiden, gerade drehen und vergrössert nochmals lesen
-    const fieldsIn = t => { const f = KSParse.parse(t, ""); return FIELDS.filter(k => k !== "notiz" && k !== "land" && f[k]).length; };
-    for (const side of ["front", "back"]) {
-      if (!card[side]) continue;
-      const isF = side === "front";
-      ocrPhase = isF ? { base: 0.2, span: card.back ? 0.4 : 0.8 } : { base: card.front ? 0.6 : 0.2, span: card.front ? 0.4 : 0.8 };
-      $("#ocrStatus").textContent = isF ? "Lese Vorderseite …" : "Lese Rückseite …";
-      let t = await recognize(card[side], 1600, false, card["fix_" + side]);
-      if (card.ocrToken !== token) return;
-      if (fieldsIn(t) < 4) { // wenig gefunden: mit adaptiver Schwelle nochmals (blasse Schrift, Fotos auf der Karte)
-        $("#ocrStatus").textContent = "Blasse Schrift, lese genauer …";
-        const t2 = await recognize(card[side], 2600, false, "adapt");
-        if (card.ocrToken !== token) return;
-        if (fieldsIn(t2) > fieldsIn(t)) t = t2;
-      }
-      const full = card["full_" + side]; card["full_" + side] = null;
-      if (full && fieldsIn(t) < 9) {
-        $("#ocrStatus").textContent = "Suche die Karte genauer im Foto …";
-        const crop = await cropToText(full, card["box_" + side]);
-        if (card.ocrToken !== token) return;
-        if (crop) {
-          let t2 = await recognize(crop, 1600, false, true);
-          if (card.ocrToken !== token) return;
-          if (fieldsIn(t2) < 6) { // Ausschnitt auch mit adaptiver Schwelle lesen (blasse Schrift)
-            const t3 = await recognize(crop, 2000, false, "adapt");
-            if (card.ocrToken !== token) return;
-            if (fieldsIn(t3) > fieldsIn(t2)) t2 = t3;
-          }
-          if (fieldsIn(t2) >= fieldsIn(t)) {
-            t = t2; card[side] = crop; card["fix_" + side] = true; card.dirty = true;
-            $(isF ? "#imgFront" : "#imgBack").src = blobUrl(isF ? "ef" : "eb", crop);
-          }
-        }
-      }
-      if (isF) tf = t; else tb = t;
-    }
+    // 1. QR-Code (genau, hat Vorrang)
+    let qrText = ""; try { qrText = await scanQR(card); } catch (e) { console.warn(e); }
     if (card.ocrToken !== token) return;
-    card.raw = (tf ? "— Vorderseite —\n" + tf.trim() : "") + (tb ? "\n\n— Rückseite —\n" + tb.trim() : "");
+    const qr = qrText ? KSParse.parseQR(qrText) : null;
+    const qrStrong = qr && (qr.vorname || qr.nachname) && cnt(qr) >= 3;
+    let found = null, how = "", aiMsg = "", raw = qrText ? "— QR-Code —\n" + qrText.trim() : "";
+    // 2. KI-Lesung mit eigenem Schlüssel
+    const key = aiKey();
+    if (key) {
+      $("#ocrBar").style.width = "30%"; $("#ocrStatus").textContent = "KI liest die Karte …";
+      try {
+        found = await aiRead(card, key); how = "KI";
+        raw += (raw ? "\n\n" : "") + "— KI-Lesung —\n" + FIELDS.filter(k => found[k]).map(k => k + ": " + found[k]).join("\n");
+      } catch (e) { console.warn(e); aiMsg = e.message + " Lese stattdessen auf dem Gerät."; }
+      if (card.ocrToken !== token) return;
+    }
+    // 3. Texterkennung auf dem Gerät (ohne Schlüssel oder wenn die KI nicht ging)
+    if (!found && !qrStrong) {
+      if (aiMsg) $("#ocrStatus").textContent = aiMsg;
+      const r = await ocrLocal(card, token);
+      if (!r || card.ocrToken !== token) return;
+      found = KSParse.parse(r.tf, r.tb);
+      raw += (raw ? "\n\n" : "") + (r.tf ? "— Vorderseite —\n" + r.tf.trim() : "") + (r.tb ? "\n\n— Rückseite —\n" + r.tb.trim() : "");
+    }
+    card.full_front = card.full_back = null;
+    card.raw = raw.trim();
     $("#rawText").textContent = card.raw;
-    const found = KSParse.parse(tf, tb), curF = getForm();
-    const merged = {}; FIELDS.forEach(k => merged[k] = curF[k] || found[k] || "");
+    found = found || {};
+    const curF = getForm(), merged = {};
+    FIELDS.forEach(k => merged[k] = curF[k] || (qr && qr[k]) || found[k] || "");
+    if (qr && qr.notiz && found.notiz && !curF.notiz && qr.notiz !== found.notiz) merged.notiz = qr.notiz + "\n" + found.notiz;
     setForm(merged);
     $("#ocrBar").style.width = "100%";
-    const n = FIELDS.filter(k => k !== "notiz" && found[k]).length;
-    const small = state.smallWarn ? " Die Karte war sehr klein im Bild. Für ein gutes Ergebnis näher ran, sodass die Karte das Bild fast füllt." : "";
+    const n = FIELDS.filter(k => k !== "notiz" && merged[k] && !curF[k]).length;
+    const src = [qrStrong ? "QR-Code" : "", how === "KI" ? "KI-Lesung" : ""].filter(Boolean).join(" und ");
+    const small = !how && !qrStrong && state.smallWarn ? " Die Karte war sehr klein im Bild. Für ein gutes Ergebnis näher ran, sodass die Karte das Bild fast füllt." : "";
+    const tip = !key && !qrStrong ? " Tipp: Mit der KI-Lesung (unten in der Kartei) werden Karten viel genauer gelesen." : "";
     let auto = false;
     if (useful(getForm())) try { auto = await saveCurrent(true); } catch (e) {}
-    setStatus("#ocrStatus", (n ? n + " Felder erkannt" + (auto ? " und in der Kartei gespeichert" : "") + ". Bitte kurz prüfen, Änderungen mit «Speichern» sichern." : "Kaum Text erkannt. Bitte mit mehr Licht nochmals scannen oder Felder von Hand ausfüllen.") + small, small ? "warn" : n ? "ok" : "warn");
+    setStatus("#ocrStatus", (aiMsg ? aiMsg.replace(" Lese stattdessen auf dem Gerät.", " Auf dem Gerät gelesen.") + " " : "") +
+      (n ? n + " Felder erkannt" + (src ? " (" + src + ")" : "") + (auto ? " und in der Kartei gespeichert" : "") + ". Bitte kurz prüfen, Änderungen mit «Speichern» sichern." : "Kaum Text erkannt. Bitte mit mehr Licht nochmals scannen oder Felder von Hand ausfüllen.") + small + (n < 6 ? tip : ""),
+      aiMsg || small ? "warn" : n ? "ok" : "warn");
   } catch (e) {
     console.error(e);
     setStatus("#ocrStatus", "Die Texterkennung hat nicht geklappt. Prüfe die Internetverbindung (beim ersten Mal nötig) und versuche es nochmals.", "err");

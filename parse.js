@@ -365,6 +365,62 @@
     return f;
   }
 
-  const api = { parse, normPhone, isMobile };
+  // ---------- QR-Code (vCard, MeCard, Link) ----------
+  function parseQR(text) {
+    const f = { vorname: "", nachname: "", firma: "", funktion: "", abteilung: "", mobil: "", telefon: "", email: "", web: "", strasse: "", plz: "", ort: "", land: "", fax: "", notiz: "" };
+    if (!text) return f;
+    const t = String(text).replace(/\r\n?/g, "\n").trim();
+    const unesc = v => v.replace(/\\n/gi, "\n").replace(/\\([,;:\\])/g, "$1").trim();
+    const splitEsc = (v, sep) => { const out = []; let cur = ""; for (let i = 0; i < v.length; i++) { const c = v[i]; if (c === "\\" && i + 1 < v.length) { cur += c + v[i + 1]; i++; } else if (c === sep) { out.push(cur); cur = ""; } else cur += c; } out.push(cur); return out.map(unesc); };
+    const addPhone = (num, type) => {
+      if (!num) return; const n = normPhone(num); const ty = (type || "").toLowerCase();
+      let k = /fax/.test(ty) ? "fax" : /cell|mobile|iphone/.test(ty) ? "mobil" : /work|voice|main|pref|home/.test(ty) && !isMobile(n) ? "telefon" : isMobile(n) ? "mobil" : "telefon";
+      if (f[k]) { if (f[k] === n) return; if (k === "telefon" && !f.mobil && isMobile(n)) k = "mobil"; else { f.notiz += (f.notiz ? "\n" : "") + "Weitere Nummer: " + n; return; } }
+      f[k] = n;
+    };
+    const addWeb = u => { u = u.trim().replace(/^https?:\/\//i, "").replace(/\/$/, ""); if (!u) return; if (/linkedin\.|instagram\.|facebook\.|x\.com|twitter\.|xing\./i.test(u) || f.web) f.notiz += (f.notiz ? "\n" : "") + u; else f.web = u; };
+    const setAdr = parts => { // ;;Strasse;Ort;Region;PLZ;Land
+      const [, ext, street, city, , zip, country] = parts.concat(["", "", "", "", "", "", ""]);
+      if (!f.strasse) f.strasse = [street, ext].filter(Boolean).join(", "); if (!f.ort) f.ort = city || ""; if (!f.plz) f.plz = zip || ""; if (!f.land) f.land = country || "";
+    };
+    if (/^BEGIN:VCARD/i.test(t)) {
+      const lines = t.replace(/\n[ \t]/g, "").split("\n");
+      let fn = "";
+      for (const line of lines) {
+        const i = line.indexOf(":"); if (i < 0) continue;
+        const head = line.slice(0, i), val = line.slice(i + 1);
+        const [nameRaw, ...params] = head.split(";"); const name = nameRaw.replace(/^item\d+\./i, "").toUpperCase(); const pstr = params.join(";");
+        if (name === "N") { const p = splitEsc(val, ";"); f.nachname = p[0] || ""; f.vorname = [p[1], p[2]].filter(Boolean).join(" "); }
+        else if (name === "FN") fn = unesc(val);
+        else if (name === "ORG") { const p = splitEsc(val, ";").filter(Boolean); f.firma = p[0] || ""; if (p.length > 1) f.abteilung = p.slice(1).join(", "); }
+        else if (name === "TITLE" || name === "ROLE") { if (!f.funktion) f.funktion = unesc(val); }
+        else if (name === "TEL") addPhone(unesc(val).replace(/^tel:/i, ""), pstr);
+        else if (name === "EMAIL") { if (!f.email) f.email = unesc(val).replace(/^mailto:/i, "").toLowerCase(); else f.notiz += (f.notiz ? "\n" : "") + "Weitere E-Mail: " + unesc(val); }
+        else if (name === "URL") addWeb(unesc(val));
+        else if (name === "ADR") setAdr(splitEsc(val, ";"));
+        else if (name === "NOTE") f.notiz += (f.notiz ? "\n" : "") + unesc(val);
+      }
+      if (!f.vorname && !f.nachname && fn) { const w = fn.split(/\s+/); f.nachname = w.length > 1 ? w.pop() : ""; f.vorname = w.join(" ") || f.nachname; if (f.vorname === f.nachname) f.nachname = ""; }
+    } else if (/^MECARD:/i.test(t)) {
+      const body = t.slice(7);
+      for (const part of splitEsc(body, ";")) {
+        const i = part.indexOf(":"); if (i < 0) continue;
+        const k = part.slice(0, i).toUpperCase(), v = part.slice(i + 1).trim(); if (!v) continue;
+        if (k === "N") { const p = v.split(","); f.nachname = (p[0] || "").trim(); f.vorname = (p[1] || "").trim(); }
+        else if (k === "TEL") addPhone(v); else if (k === "EMAIL") { if (!f.email) f.email = v.toLowerCase(); }
+        else if (k === "URL") addWeb(v); else if (k === "ORG") f.firma = v; else if (k === "TITLE") f.funktion = v;
+        else if (k === "NOTE") f.notiz += (f.notiz ? "\n" : "") + v;
+        else if (k === "ADR") { const p = v.split(","); if (p.length >= 7) setAdr(p); else f.strasse = v; }
+      }
+    } else if (/^(https?:\/\/|www\.)\S+$/i.test(t)) addWeb(t);
+    else if (/^mailto:/i.test(t)) f.email = t.slice(7).split("?")[0].toLowerCase();
+    else if (/^tel:/i.test(t)) addPhone(t.slice(4));
+    else f.notiz = "QR-Code: " + t.slice(0, 500);
+    if (f.plz && !f.ort) { const m = f.plz.match(/^(\d{4,5})\s+(.+)$/); if (m) { f.plz = m[1]; f.ort = m[2]; } }
+    if (f.land && /^(ch|che|schweiz|switzerland|suisse|svizzera)$/i.test(f.land)) f.land = "Schweiz";
+    return f;
+  }
+
+  const api = { parse, parseQR, normPhone, isMobile };
   if (typeof module !== "undefined" && module.exports) module.exports = api; else root.KSParse = api;
 })(typeof self !== "undefined" ? self : this);

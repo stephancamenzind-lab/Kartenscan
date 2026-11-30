@@ -9,7 +9,7 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="icons/icon-192.png">
-<link rel="stylesheet" href="style.css?v=33">
+<link rel="stylesheet" href="style.css?v=34">
 </head>
 <body>
 
@@ -32,6 +32,17 @@
   <div id="cards" class="cards"></div>
 
   <section class="tools">
+    <h2>KI-Lesung</h2>
+    <div class="drive" id="aiBox">
+      <p class="note" id="aiInfo">Liest Karten viel genauer, auch kleine, blasse oder schiefe. Dafür braucht es einen eigenen Schlüssel von Anthropic (Claude). Kosten: etwa 0,1 Rappen pro Karte. Die Fotos werden dafür an Anthropic geschickt. Ohne Schlüssel oder ohne Internet liest die App wie bisher auf dem Gerät. QR-Codes auf Karten werden immer zuerst gelesen.</p>
+      <div class="f" id="aiSetup"><label for="aiKey">Anthropic-Schlüssel</label><input id="aiKey" type="password" placeholder="sk-ant-…" autocapitalize="off" autocomplete="off" spellcheck="false"></div>
+      <div class="row">
+        <button class="primary" id="aiSave">Schlüssel speichern</button>
+        <button id="aiTest" hidden>Schlüssel prüfen</button>
+        <button class="ghost" id="aiOff" hidden>Schlüssel entfernen</button>
+      </div>
+      <div class="status" id="aiStatus" role="status"></div>
+    </div>
     <h2>Export</h2>
     <div class="row">
       <button id="btnXlsx">Alle als Excel</button>
@@ -71,7 +82,7 @@
     <div class="status" id="homeStatus" role="status"></div>
     <p class="note" id="installHint"></p>
     <button id="btnInstall" hidden>Als App installieren</button>
-    <div class="row"><span class="note">Version 33</span><button class="ghost sm" id="btnRefresh">Neueste Version laden</button></div>
+    <div class="row"><span class="note">Version 34</span><button class="ghost sm" id="btnRefresh">Neueste Version laden</button></div>
   </section>
 </main>
 
@@ -154,9 +165,9 @@
 </section>
 
 <script src="vendor/tesseract/tesseract.min.js"></script>
-<script src="parse.js?v=33"></script>
-<script src="config.js?v=33"></script>
-<script src="app.js?v=33"></script>
-<script src="drive.js?v=33"></script>
+<script src="parse.js?v=34"></script>
+<script src="config.js?v=34"></script>
+<script src="app.js?v=34"></script>
+<script src="drive.js?v=34"></script>
 </body>
 </html>
