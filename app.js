@@ -139,7 +139,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v22";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v23";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -418,14 +418,19 @@ async function recognize(blob, target, sparse, fix) {
 async function cropToText(blob, box) {
   const w = await ocrWorker();
   const bmp = await loadBitmap(blob);
-  const c = await prepForOcr(blob, 3200);
+  // Schneller: bei gefundenem Kartenbereich nur dessen Umgebung durchsuchen statt des ganzen Fotos
+  let rx = 0, ry = 0, rw = bmp.width, rh = bmp.height;
+  if (box) { rx = Math.max(0, box.x - box.w * 0.8); ry = Math.max(0, box.y - box.h * 0.8); rw = Math.min(bmp.width, box.x + box.w * 1.8) - rx; rh = Math.min(bmp.height, box.y + box.h * 1.8) - ry; }
+  const reg = document.createElement("canvas"); reg.width = Math.round(rw); reg.height = Math.round(rh);
+  reg.getContext("2d").drawImage(bmp, rx, ry, rw, rh, 0, 0, reg.width, reg.height);
+  const c = await prepForOcr(reg, box ? 1800 : 3200);
   let r;
   await w.setParameters({ tessedit_pageseg_mode: "11" });
   try { r = await w.recognize(c, {}, { blocks: true }); } finally { await w.setParameters({ tessedit_pageseg_mode: "3" }); }
-  const k = bmp.width / c.width, words = [];
+  const k = reg.width / c.width, words = [];
   for (const b of r.data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const wd of l.words || []) {
     const t = (wd.text || "").replace(/[^A-Za-zÀ-ÿ0-9@]/g, "");
-    if (t.length >= 3 && (wd.confidence || 0) >= 55) words.push({ x0: wd.bbox.x0 * k, y0: wd.bbox.y0 * k, x1: wd.bbox.x1 * k, y1: wd.bbox.y1 * k, line: l });
+    if (t.length >= 3 && (wd.confidence || 0) >= 55) words.push({ x0: wd.bbox.x0 * k + rx, y0: wd.bbox.y0 * k + ry, x1: wd.bbox.x1 * k + rx, y1: wd.bbox.y1 * k + ry, line: l });
   }
   let keep = words;
   if (box) { // nur Wörter auf der gefundenen Karte
@@ -479,18 +484,32 @@ async function runOcr() {
   $("#ocrBox").hidden = false; $("#ocrBar").style.width = "3%"; setStatus("#ocrStatus", "Texterkennung läuft …");
   try {
     let tf = "", tb = "";
-    // Foto ohne klaren Kartenrand: Schrift im ganzen Foto suchen, dort zuschneiden und vergrössert lesen
+    // Erst normal lesen. Nur wenn wenig herauskommt und der Kartenrand unsicher war:
+    // Schrift im ganzen Foto suchen, dort zuschneiden, gerade drehen und vergrössert nochmals lesen
+    const fieldsIn = t => { const f = KSParse.parse(t, ""); return FIELDS.filter(k => k !== "notiz" && k !== "land" && f[k]).length; };
     for (const side of ["front", "back"]) {
-      const full = card["full_" + side]; if (!full) continue;
-      card["full_" + side] = null;
-      $("#ocrStatus").textContent = "Suche die Karte im Foto …";
-      const crop = await cropToText(full, card["box_" + side]);
+      if (!card[side]) continue;
+      const isF = side === "front";
+      ocrPhase = isF ? { base: 0.2, span: card.back ? 0.4 : 0.8 } : { base: card.front ? 0.6 : 0.2, span: card.front ? 0.4 : 0.8 };
+      $("#ocrStatus").textContent = isF ? "Lese Vorderseite …" : "Lese Rückseite …";
+      let t = await recognize(card[side], 1600, false, card["fix_" + side]);
       if (card.ocrToken !== token) return;
-      card["fix_" + side] = !!crop;
-      if (crop) { card[side] = crop; card.dirty = true; $(side === "front" ? "#imgFront" : "#imgBack").src = blobUrl(side === "front" ? "ef" : "eb", crop); }
+      const full = card["full_" + side]; card["full_" + side] = null;
+      if (full && fieldsIn(t) < 9) {
+        $("#ocrStatus").textContent = "Suche die Karte genauer im Foto …";
+        const crop = await cropToText(full, card["box_" + side]);
+        if (card.ocrToken !== token) return;
+        if (crop) {
+          const t2 = await recognize(crop, 1600, false, true);
+          if (card.ocrToken !== token) return;
+          if (fieldsIn(t2) >= fieldsIn(t)) {
+            t = t2; card[side] = crop; card["fix_" + side] = true; card.dirty = true;
+            $(isF ? "#imgFront" : "#imgBack").src = blobUrl(isF ? "ef" : "eb", crop);
+          }
+        }
+      }
+      if (isF) tf = t; else tb = t;
     }
-    if (card.front) { ocrPhase = { base: 0.2, span: card.back ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Vorderseite …"; tf = await recognize(card.front, 1600, false, card.fix_front); }
-    if (card.back) { ocrPhase = { base: card.front ? 0.6 : 0.2, span: card.front ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Rückseite …"; tb = await recognize(card.back, 1600, false, card.fix_back); }
     if (card.ocrToken !== token) return;
     card.raw = (tf ? "— Vorderseite —\n" + tf.trim() : "") + (tb ? "\n\n— Rückseite —\n" + tb.trim() : "");
     $("#rawText").textContent = card.raw;
