@@ -132,7 +132,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v18";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v19";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -186,7 +186,7 @@ $("#shutter").addEventListener("click", async () => {
   let out = c;
   if (state.portrait) out = rotateCanvas(c, -90);
   const blob = await new Promise(r => out.toBlob(r, "image/jpeg", 0.9));
-  if (state.cur) state.cur["alt_" + state.step] = null;
+  if (state.cur) state.cur["full_" + state.step] = null;
   captured(blob);
 });
 
@@ -203,9 +203,12 @@ async function fromFile(input) {
     }
     state.smallWarn = Math.max(c.width, c.height) < 900 || (!box && cardTooSmallGuess);
     if (Math.max(c.width, c.height) > 2400) c = scaleToCanvas(c, 2400);
-    // Zuschnitt könnte nur ein Textblock sein (z. B. dunkle Karte auf dunklem Tisch): ganzes Foto als Reserve behalten
-    if (state.cur) state.cur["alt_" + state.step] = box && box.w * box.h < full.width * full.height * 0.5
-      ? await new Promise(r => scaleToCanvas(full, 2400).toBlob(r, "image/jpeg", 0.9)) : null;
+    // Karte nicht sicher gefunden (oder nur ein kleiner Teil): ganzes Foto behalten, die Texterkennung sucht die Schrift darin
+    if (state.cur) {
+      state.cur["full_" + state.step] = !box || box.w * box.h < full.width * full.height * 0.5
+        ? await new Promise(r => full.toBlob(r, "image/jpeg", 0.92)) : null;
+      state.cur["box_" + state.step] = box;
+    }
     captured(await new Promise(r => c.toBlob(r, "image/jpeg", 0.9)));
   } catch (e) { camFail("Das Bild liess sich nicht öffnen (" + (f.type || "unbekanntes Format") + "). Versuche ein anderes Foto."); }
 }
@@ -276,7 +279,6 @@ $("#inCamFallback").addEventListener("change", e => fromFile(e.target));
 
 function captured(blob) {
   const card = state.cur; card[state.step] = blob; card.dirty = true;
-  if (!(blob && card["alt_" + state.step])) card["alt_" + state.step] = null;
   if (state.retake) { closeCam(); state.retake = false; showEdit(); runOcr(); return; }
   if (state.step === "front") { openCam("back"); }
   else { closeCam(); showEdit(); runOcr(); }
@@ -376,6 +378,39 @@ async function recognize(blob, target, sparse) {
   }
   return cleanText(r.data);
 }
+// Wo im Foto steht Text? Gibt einen Zuschnitt rund um die sicher erkannten Wörter zurück (oder null)
+async function cropToText(blob, box) {
+  const w = await ocrWorker();
+  const bmp = await loadBitmap(blob);
+  const c = await prepForOcr(blob, 3200);
+  let r;
+  await w.setParameters({ tessedit_pageseg_mode: "11" });
+  try { r = await w.recognize(c, {}, { blocks: true }); } finally { await w.setParameters({ tessedit_pageseg_mode: "3" }); }
+  const boxes = [];
+  for (const b of r.data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) for (const wd of l.words || []) {
+    const t = (wd.text || "").replace(/[^A-Za-zÀ-ÿ0-9@]/g, "");
+    if (t.length >= 3 && (wd.confidence || 0) >= 55) boxes.push(wd.bbox);
+  }
+  if (boxes.length < 2) return null;
+  // Ausreisser weglassen: nur Wörter nahe beim Median
+  const cx = boxes.map(b => (b.x0 + b.x1) / 2).sort((a, b) => a - b), cy = boxes.map(b => (b.y0 + b.y1) / 2).sort((a, b) => a - b);
+  const mx = cx[cx.length >> 1], my = cy[cy.length >> 1], lim = Math.max(c.width, c.height) * 0.3;
+  const keep = boxes.filter(b => Math.abs((b.x0 + b.x1) / 2 - mx) < lim && Math.abs((b.y0 + b.y1) / 2 - my) < lim);
+  if (keep.length < 2) return null;
+  let x0 = Math.min(...keep.map(b => b.x0)), y0 = Math.min(...keep.map(b => b.y0)), x1 = Math.max(...keep.map(b => b.x1)), y1 = Math.max(...keep.map(b => b.y1));
+  const bw = x1 - x0, bh = y1 - y0, m = Math.max(bw, bh) * 0.2;
+  x0 -= m; y0 -= m; x1 += m; y1 += m;
+  const k = bmp.width / c.width;
+  x0 *= k; y0 *= k; x1 *= k; y1 *= k;
+  // Gefundenen Kartenrand nie verkleinern, nur um fehlende Schrift erweitern
+  if (box) { x0 = Math.min(x0, box.x); y0 = Math.min(y0, box.y); x1 = Math.max(x1, box.x + box.w); y1 = Math.max(y1, box.y + box.h); }
+  x0 = Math.max(0, x0); y0 = Math.max(0, y0); x1 = Math.min(bmp.width, x1); y1 = Math.min(bmp.height, y1);
+  if ((x1 - x0) * (y1 - y0) > bmp.width * bmp.height * 0.8) return null; // füllt ohnehin das Bild
+  const out = document.createElement("canvas"); out.width = Math.round(x1 - x0); out.height = Math.round(y1 - y0);
+  out.getContext("2d").drawImage(bmp, x0, y0, x1 - x0, y1 - y0, 0, 0, out.width, out.height);
+  state.smallWarn = out.width < 700 && out.height < 700;
+  return new Promise(res => out.toBlob(res, "image/jpeg", 0.92));
+}
 // Wörter mit schlechter Erkennungsqualität weglassen (z. B. Muster aus QR-Code oder Logo)
 function cleanText(data) {
   const blocks = data.blocks || [];
@@ -403,24 +438,17 @@ async function runOcr() {
   $("#ocrBox").hidden = false; $("#ocrBar").style.width = "3%"; setStatus("#ocrStatus", "Texterkennung läuft …");
   try {
     let tf = "", tb = "";
+    // Foto ohne klaren Kartenrand: Schrift im ganzen Foto suchen, dort zuschneiden und vergrössert lesen
+    for (const side of ["front", "back"]) {
+      const full = card["full_" + side]; if (!full) continue;
+      card["full_" + side] = null;
+      $("#ocrStatus").textContent = "Suche die Karte im Foto …";
+      const crop = await cropToText(full, card["box_" + side]);
+      if (card.ocrToken !== token) return;
+      if (crop) { card[side] = crop; card.dirty = true; $(side === "front" ? "#imgFront" : "#imgBack").src = blobUrl(side === "front" ? "ef" : "eb", crop); }
+    }
     if (card.front) { ocrPhase = { base: 0.2, span: card.back ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Vorderseite …"; tf = await recognize(card.front); }
     if (card.back) { ocrPhase = { base: card.front ? 0.6 : 0.2, span: card.front ? 0.4 : 0.8 }; $("#ocrStatus").textContent = "Lese Rückseite …"; tb = await recognize(card.back); }
-    // Reserve: ganzes Foto lesen, wenn der Zuschnitt verdächtig wenig Text hatte
-    const letters = t => (t.match(/[A-Za-zÀ-ÿ0-9@]/g) || []).length;
-    for (const side of ["front", "back"]) {
-      const alt = card["alt_" + side]; if (!alt || card.ocrToken !== token) continue;
-      card["alt_" + side] = null;
-      const t0 = side === "front" ? tf : tb;
-      if (side === "front") { $("#ocrStatus").textContent = "Prüfe das ganze Foto …"; }
-      let ta = await recognize(alt, 2400);
-      const better = t => letters(t) > letters(t0) * 1.15 + 15;
-      if (!better(ta)) { const ts = await recognize(alt, 2400, true); if (letters(ts) > letters(ta)) ta = ts; }
-      if (better(ta)) {
-        card[side] = alt; card.dirty = true;
-        if (side === "front") tf = ta; else tb = ta;
-        $(side === "front" ? "#imgFront" : "#imgBack").src = blobUrl(side === "front" ? "ef" : "eb", alt);
-      }
-    }
     if (card.ocrToken !== token) return;
     card.raw = (tf ? "— Vorderseite —\n" + tf.trim() : "") + (tb ? "\n\n— Rückseite —\n" + tb.trim() : "");
     $("#rawText").textContent = card.raw;
