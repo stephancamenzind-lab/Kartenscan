@@ -248,6 +248,12 @@
       score -= i * 0.1;
       if (!best || score > best.score) best = { i, score, words };
     });
+    // Unsichere Namen weglassen: ohne Bezug zur E-Mail und ohne bekannten Vornamen müssen beide Teile wie Namen aussehen
+    if (best && best.score < 4) {
+      const ws = best.words.map(w => w.replace(/[^A-Za-zÀ-ÿ'’\-]/g, "")).filter(w => !NAME_PARTICLE.test(w));
+      const known = FIRST.includes((ws[0] || "").toLowerCase());
+      if (!known && !(ws.length >= 2 && ws.every(w => w.length >= 4))) best = null;
+    }
     if (best && best.score > -2) {
       used.add(best.i);
       let w = tidy(best.words.join(" ")).split(/\s+/);
@@ -302,7 +308,8 @@
       const domTxt = ((f.web || "").replace(/^www\./, "").split(".")[0] + " " + (emailDomain && !WEBMAIL.test(emailDomain) ? emailDomain.split(".")[0] : "")).toLowerCase().replace(/[^a-z ]/g, "");
       const fitsDom = l => l.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").split(/[^a-z]+/).some(w => w.length >= 3 && domTxt.includes(w));
       const personal = (f.web || "").replace(/^www\./, "").split(".")[0].replace(/-/g, "") === (f.vorname + f.nachname).toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z]/g, "") && !!f.nachname;
-      if (i >= 0 && i <= 3 && (!domTxt.trim() && !(f.email && WEBMAIL.test(emailDomain)) || fitsDom(lines[i])) && !personal) { f.firma = tidy(lines[i]); used.add(i); }
+      const solid = l => l.split(/\s+/).length >= 2 || /[A-Za-zÀ-ÿ]{5,}/.test(l); // einzelnes kurzes Wort wie "SONG" ist meist Störtext
+      if (i >= 0 && i <= 3 && (fitsDom(lines[i]) || solid(lines[i])) && (!domTxt.trim() && !(f.email && WEBMAIL.test(emailDomain)) || fitsDom(lines[i])) && !personal) { f.firma = tidy(lines[i]); used.add(i); }
       else if (emailDomain && !WEBMAIL.test(emailDomain)) f.firma = emailDomain.split(".")[0].split(/[-_]/).map(cap).join(" ");
     }
 
