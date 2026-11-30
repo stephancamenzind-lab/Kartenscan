@@ -49,7 +49,7 @@ function renderList() {
   const box = $("#cards"); box.textContent = "";
   const n = state.cards.length;
   $("#countBadge").textContent = n + (n === 1 ? " Karte" : " Karten");
-  $("#btnXlsx").disabled = $("#btnVcfAll").disabled = $("#btnBackup").disabled = !n;
+  $("#btnBackup").disabled = !n; // Export-Knöpfe bleiben aktiv und erklären, falls noch keine Karten da sind
   // Jedes Suchwort muss vorkommen; Bindestriche, Punkte, Umlaute und Gross-/Kleinschreibung spielen keine Rolle
   const list = state.cards.filter(c => {
     if (!words.length) return true;
@@ -139,7 +139,7 @@ async function camFail(msg) {
   let perm = "?";
   try { perm = (await navigator.permissions.query({ name: "camera" })).state; } catch (e) {}
   const ua = navigator.userAgent.match(/(Chrome|Firefox|SamsungBrowser|Version)\/[\d.]+/g) || [];
-  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v23";
+  $("#camDiag").textContent = "Diagnose: " + (lastCamErr || "kein Bild") + " · Berechtigung: " + perm + " · " + ua.join(" ") + (/; wv\)/.test(navigator.userAgent) ? " · WebView" : "") + " · App v24";
 }
 function stopCamera() {
   clearTimeout(camTimer);
@@ -641,6 +641,7 @@ $("#btnShare").addEventListener("click", async () => {
   catch (e) { if (e && e.name !== "AbortError") setStatus("#editStatus", "Teilen hat nicht geklappt. Nutze «Zu Kontakten».", "err"); }
 });
 $("#btnVcfAll").addEventListener("click", () => {
+  if (noCards()) return;
   const txt = state.cards.map(c => vcard(c.f || {})).join("");
   download(new Blob([txt], { type: "text/vcard" }), "Visitenkarten.vcf");
   setStatus("#homeStatus", state.cards.length === 1 ? "1 Kontakt als vCard gespeichert." : state.cards.length + " Kontakte als vCard gespeichert.", "ok");
@@ -650,7 +651,14 @@ $("#btnVcfAll").addEventListener("click", () => {
 function loadScript(src) { return new Promise((res, rej) => { const s = document.createElement("script"); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
 const XCOLS = [["vorname", "Vorname"], ["nachname", "Nachname"], ["firma", "Firma"], ["funktion", "Funktion"], ["abteilung", "Abteilung"], ["mobil", "Mobile"], ["telefon", "Telefon Geschäft"], ["fax", "Fax"], ["email", "E-Mail"], ["web", "Website"], ["strasse", "Strasse"], ["plz", "PLZ"], ["ort", "Ort"], ["land", "Land"], ["notiz", "Notiz"]];
 function stamp() { const d = new Date(); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); }
+function noCards() {
+  if (state.cards.length) return false;
+  setStatus("#homeStatus", "Auf diesem Gerät sind noch keine Karten. Jedes Gerät hat eigene Karten: auf dem Handy «Jetzt sichern» tippen, dann hier unter Google Drive «Aus Drive laden».", "warn");
+  $("#homeStatus").scrollIntoView({ block: "center", behavior: "smooth" });
+  return true;
+}
 $("#btnXlsx").addEventListener("click", async () => {
+  if (noCards()) return;
   try {
     if (!window.XLSX) { setStatus("#homeStatus", "Excel wird vorbereitet …"); await loadScript("vendor/xlsx.full.min.js"); }
     const head = [...XCOLS.map(x => x[1]), "Erfasst am", "Rückseite"];
@@ -661,7 +669,7 @@ $("#btnXlsx").addEventListener("click", async () => {
     const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Visitenkarten");
     const data = XLSX.write(wb, { type: "array", bookType: "xlsx" });
     download(new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "Visitenkarten_" + stamp() + ".xlsx");
-    setStatus("#homeStatus", "Excel-Datei mit " + rows.length + " Karten gespeichert.", "ok");
+    setStatus("#homeStatus", "Excel-Datei mit " + rows.length + (rows.length === 1 ? " Karte" : " Karten") + " heruntergeladen (Ordner «Downloads»).", "ok");
   } catch (e) { setStatus("#homeStatus", "Excel-Export hat nicht geklappt.", "err"); }
 });
 
